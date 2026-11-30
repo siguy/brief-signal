@@ -15,7 +15,7 @@ adds. Nothing checked that a draft URL came from the week's sources.
       access_token, `&t=`), keep YouTube `v=`, youtu.be → youtube.com, www./mobile.,
       twitter.com → x.com, trailing slash/punctuation.
 - [x] "Week's KBs" = files whose filename date is within 7 days before the
-      briefing date (+1 day for UTC skew). Union of all, so split-date podcast
+      briefing date to 3 days after (UTC skew, late manual runs). Union of all, so split-date podcast
       KBs both count. No KBs found → WARN (historical re-lints), never silent.
 - [x] main() loads KBs and passes them; `lint(md)` without KBs skips the check
       (unit tests), `lint(md, { kbs })` runs it. repair-briefing.js passes KBs too.
