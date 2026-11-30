@@ -137,6 +137,39 @@ def get_mp3_url(entry) -> str | None:
     return None
 
 
+def get_episode_url(entry) -> str:
+    """Best real link for an RSS item, or "" if the feed gives none.
+
+    Order: the item's <link>, then an rel="alternate" page link, then a guid
+    that the feed marks as a permalink, then the audio enclosure itself. Some
+    items carry only the enclosure — Invest Like the Best EP.502 (2026-11-24)
+    had no <link> while EP.501 and EP.500 did. Recording "" there left the KB
+    with an empty "()" link and Stage 4b invented
+    joincolossus.com/episodes/invest-like-the-best-scott-wu to fill it. A real
+    MP3 URL is a worse citation than the episode page, but it is a TRUE one.
+    """
+    link = (entry.get("link") or "").strip()
+    if link.startswith("http"):
+        return link
+    for l in entry.get("links", []) or []:
+        href = (l.get("href") or "").strip()
+        if l.get("rel") == "alternate" and href.startswith("http"):
+            return href
+    guid = (entry.get("id") or "").strip()
+    if entry.get("guidislink") and guid.startswith("http"):
+        return guid
+    return get_mp3_url(entry) or ""
+
+
+def source_link(label: str, url: str) -> str:
+    """Markdown link for a KB Source line — never an empty "()".
+
+    An empty link reads to the draft model as a blank to fill in, so with no URL
+    the label is written as plain text with an explicit note instead.
+    """
+    return f"[{label}]({url})" if url else f"{label} (no episode link in feed)"
+
+
 def get_entry_body(entry) -> str | None:
     """Full article text from a text feed (content:encoded, else description), tags stripped."""
     html = ""
@@ -192,7 +225,9 @@ def fetch_recent_episodes(podcast: dict) -> list[dict]:
 
         # Get audio URL
         mp3_url = get_mp3_url(entry)
-        episode_url = entry.get("link", "")
+        episode_url = get_episode_url(entry)
+        if not episode_url:
+            warn(f"No link or enclosure for {podcast['name']} — \"{entry.get('title', '?')}\"; KB will cite it unlinked")
 
         episodes.append({
             "title": entry.get("title", "Unknown"),
@@ -386,7 +421,7 @@ def format_knowledge_base_entries(extractions: list[dict], deep_dives: dict[str,
     for ep in sorted_eps:
         ep_num = f" {ep['episode_number']}" if ep.get("episode_number") else ""
         md += f'## {ep["podcast_name"]}{ep_num} ({ep.get("date", "unknown")}) — "{ep["episode_title"]}"\n'
-        md += f'**Source:** [{ep["podcast_name"]} (RSS)]({ep.get("episode_url") or ep.get("url", "")})\n'
+        md += f'**Source:** {source_link(ep["podcast_name"] + " (RSS)", ep.get("episode_url") or ep.get("url") or "")}\n'
         # Label MUST match extract-podcasts.js — this stage appends to the same
         # KB file, so two spellings would put two names for one field in one
         # document. See the two-grade comment in extract-podcasts.js.
@@ -484,17 +519,17 @@ def format_organized_table_entries(extractions: list[dict]) -> str:
     n = 1
     for ep in [e for e in extractions if e.get("signal_rating") == "HIGH"]:
         url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | [Listen]({url}) |\n'
+        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | {source_link("Listen", url)} |\n'
         n += 1
     # MEDIUM
     for ep in [e for e in extractions if e.get("signal_rating") == "MEDIUM"]:
         url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | [Listen]({url}) |\n'
+        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | {source_link("Listen", url)} |\n'
         n += 1
     # LOW
     for ep in [e for e in extractions if e.get("signal_rating") == "LOW"]:
         url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | [Listen]({url}) |\n'
+        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {source_link("Listen", url)} |\n'
         n += 1
     return md
 

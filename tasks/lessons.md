@@ -507,3 +507,8 @@ unchecked assertions.
 - **Mistake:** The Sunday run opened PR #212 with 4 lint/critique hard failures still open and reported them as a punch list, because the task prompt said "open the PR" and nothing about fixing.
 - **Rule:** A briefing PR is not done until lint has 0 HARD, critique passes (house-style false positives overruled and noted), the source-fidelity pass is done (podcast claims vs speaker quotes, bookmark cites vs post text, product claims vs playbook) and Simon has been emailed the PR + review page. The scheduled task prompt now encodes this (STEPS 3-5).
 - **Also:** The critique is non-deterministic and finds new things each run. Loop it (up to 5 rounds) instead of trusting one pass.
+
+## 2026-11-30 — Edition #41 draft shipped an invented Colossus link
+- **Mistake:** Stage 4b linked Scott Wu / Invest Like the Best EP.502 to a URL that exists in no KB. The RSS item had no `<link>`, the KB wrote an empty `()`, and the model filled the blank. Lint checked URL shape, the repair guard checked only URLs the repair added — so "is this URL from our sources at all?" was asked by nobody.
+- **Rule:** Every URL in a briefing must trace to the week's KBs; `lint-briefing.js` `[url-provenance]` hard-fails anything else. A KB must never emit an empty link — an empty slot is an invitation to invent. When a source has no URL, write that in plain text.
+- **Also:** When adding a guard, back-test it on real past editions before trusting it. This one flagged 5 already-published links that trace to no KB (#10-12, #11-02; not yet checked whether they resolve).

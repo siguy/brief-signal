@@ -688,3 +688,55 @@ script, keep its stderr, and log at least the last line of it.
 The second lesson: **a fallback should also raise an alarm.** If whisper quietly
 rescued every episode, this bug could have sat unnoticed for months, costing about
 90 extra minutes every Sunday. The coverage warning makes sure that doesn't happen.
+
+## The Link Nobody Asked For (2026-11-30)
+
+Edition #41's draft quoted Scott Wu on *Invest Like the Best* and linked it to
+`joincolossus.com/episodes/invest-like-the-best-scott-wu`. It looks right. It isn't:
+Colossus episode pages live at `colossus.com/episode/<slug>`, and that URL appears
+in none of the week's knowledge bases.
+
+### How a model ends up inventing a link
+
+Follow the data backwards. The podcast's RSS feed — a list of episodes, one
+`<item>` each — normally carries a `<link>` to the episode page. For EP.502 it
+didn't; the only URL in the item was the MP3 file. So the extractor stored
+`episode_url: ""`, and the knowledge base printed `[Invest Like the Best (RSS)]()`.
+
+Think of handing a substitute teacher a form with a blank "Room:" field. They
+won't leave it blank — they'll write in the most likely room. That's what Gemini
+did. An empty `()` isn't "no link"; to a language model it's a blank to fill.
+
+### Why none of our guards caught it
+
+We had two URL checks, and each answered a different question:
+
+- The linter asked "is this URL *well-formed*?" A made-up URL is perfectly well-formed.
+- The repair pass asked "did *the repair* add a URL that wasn't in the draft?" This
+  one was already in the draft.
+
+Nobody asked the question that mattered: **"did this URL come from our sources?"**
+
+### The fix, in two places
+
+1. **Check provenance.** The linter now gathers every URL from the week's four
+   knowledge bases and hard-fails any briefing URL not among them. URLs get
+   *normalized* first — reduced to the part that names the page — so
+   Stratechery's personal `?access_token=...` and YouTube's `&t=764s` don't cause
+   false alarms. (YouTube's `?v=` stays: on YouTube, that *is* the page.)
+2. **Never leave the blank.** The RSS extractor now falls back to the MP3 link when
+   there's no page link, and if there's truly nothing, the knowledge base says
+   "(no episode link in feed)" in words instead of printing an empty `()`.
+
+Before trusting the new rule, we ran it against nine past editions. It flagged
+five already-published links that trace to no knowledge base (editions dated 10-12
+and 11-02 — not yet checked whether they resolve), plus three primary-source links
+added by hand to 11-23 after the pipeline ran (expected: the lint gates the
+generated draft, not later human edits). Nothing else fired. That test-on-real-history step is how you learn
+whether a new check is a smoke detector or a car alarm.
+
+### The lesson worth keeping
+
+**Validate against the source of truth, not against shape.** A check that asks
+"does this look like a URL?" will pass every convincing fake. The useful check
+asks "can I trace this back to where it came from?"

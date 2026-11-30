@@ -226,6 +226,7 @@ Every thread this edition — {name them in a clause} — points to one GCP posi
 - Use inline markdown links: `[text](url)`
 - Quick Hits items should bold-link the headline: `**[headline](url)**`
 - Source URLs come from the bookmark/playlist extraction files (look for `**Link:**` fields)
+- **Copy every URL verbatim from a knowledge base — never build, guess, or "fix" one.** If a source has no link in the KB (e.g. `Invest Like the Best (RSS) (no episode link in feed)`), cite it in plain text with no link. `scripts/lint-briefing.js` hard-fails any URL that appears in none of the week's KBs.
 - **Time commitment labels:** Every source link MUST include a time estimate in the link text:
   - YouTube videos: use duration from extraction → `[title (10 min watch)](youtube-url)`
   - Tweets: use read time from extraction → `[title (1 min read)](tweet-url)`
