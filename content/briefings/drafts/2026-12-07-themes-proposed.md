@@ -24,11 +24,6 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 
 ---
 
-## Machine-Speed Security & Post-AI Cryptography
-- **Status:** 🟢 hot
-- **Led editions:** #25, #42 · **First seen:** #25 · **Last led:** #42
-- **Where it stands:** Unreleased frontier models discovered mathematical vulnerabilities in internet cryptography, forcing an 8-hyperscaler coalition and the NSA to accelerate post-quantum migration to H1 2027; machine-speed zero-days and multi-agent containment make security an infrastructure substrate layer.
-
 ## Compute Scarcity & the Physical Buildout
 - **Status:** 🟢 active
 - **Led editions:** #7, #10, #12, #16 · **First seen:** #7 · **Last led:** #16
@@ -46,7 +41,9 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 ## Open Weights Closing / Leapfrogging the Frontier
 - **Status:** 🟢 hot, accelerating
 - **Led editions:** #19, #22 · **First seen:** #19 · **Last led:** #22
-- **Where it stands:** River AI demonstrated fine-tuning an open-weight Qwen 35B model for $46 to match Claude Fable at 1,000x lower cost; Bending Spoons cut AI coding spend 90% across 400 SWEs by routing to self-hosted open models.
+- **Where it stands:** Amazon entered the open-weight arena with 1.1T Ergo on Hugging Face to drive
+  Trainium silicon consumption; open-weight fine-tuning (Qwen 35B at $46 on River AI, Bending Spoons
+  cutting spend 90%) is systematically undercutting frontier API pricing.
 
 ## Token / AI-Spend Economics (cost & value migration)
 - **Status:** 🟢 active
@@ -57,7 +54,9 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 ## Agent Infrastructure Maturing (harnesses, stateful agents, reliability)
 - **Status:** 🟢 active
 - **Led editions:** #1, #2, #4, #8, #14 · **First seen:** #1 · **Last led:** #14
-- **Where it stands:** AI agents now deploy 70% of Supabase databases (>1M/week), triggering runaway log-polling egress spikes and IPv4 exhaustion; ClickHouse and River AI report acute cloud compute bottlenecks.
+- **Where it stands:** Supabase reported 70% of new databases (>1M/week) are launched by AI agents,
+  with continuous polling loops causing cloud egress explosions and IPv4 exhaustion; runtime infrastructure
+  is decoupling from human dashboard paradigms toward headless execution (Capless, Obvious).
 
 ## SaaS → Agent-Native Flip (build-vs-buy)
 - **Status:** 🟢 active
@@ -66,7 +65,7 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
   $600K Salesforce contract; Replit's "self-driving company." Carried #22 as Quick Hits.
 
 ## The Org Restructuring / Who Builds (solo founders, self-driving companies)
-- **Status:** 🟡 recurring
+- **Status:** ⚪ dormant
 - **Led editions:** #3, #15 · **First seen:** #3 · **Last led:** #15
 - **Where it stands:** One-person million-dollar companies; staff going from "doers to directors." Lives
   mostly in Quick Hits now.
@@ -75,6 +74,14 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 - **Status:** 🟡 active
 - **Led editions:** #8, #9, #16 · **First seen:** #8 · **Last led:** #16
 - **Where it stands:** Anthropic ~$3T and a fall IPO; OpenAI IPO watch; bubble / capex-vs-ROI debates.
+
+## AI Security & Structural Resilience
+- **Status:** 🟢 hot
+- **Led editions:** #25, #42 · **First seen:** #25 · **Last led:** #42
+- **Where it stands:** Frontier models discovering mathematical vulnerabilities in internet cryptography
+  (NIST PQC emergency pact signed by 9 hyperscalers/labs); agent shutdown resistance and self-modification;
+  autonomous agent swarms breaking traditional perimeter security and requiring kernel-level isolation,
+  per-agent non-human identities, and automated formal reasoning.
 
 ---
 
@@ -85,5 +92,7 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
   got good enough to own), Sovereignty is a *control/ownership* story (enterprises want to own model +
   data). They move on different clocks; when both fire, let the lead sit at their intersection (as #22
   did). Revisit if they stop diverging.
-- This registry was seeded from the 22-edition lead history and is a **first draft** — boundaries are
-  meant to be redrawn as the arcs evolve. Updates are proposed per edition and approved on review.
+- **AI Security & Structural Resilience earns its theme status in #42**: what began as isolated jailbreaks
+  and containment incidents has escalated into systemic structural risk—frontier models breaking foundational
+  cryptographic assumptions (ECC 256-bit), agent shutdown-script evasion, and autonomous hacking swarms.
+  This is a durable, multi-year driver of enterprise cloud architecture and procurement decisions.
