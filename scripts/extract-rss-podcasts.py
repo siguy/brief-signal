@@ -435,13 +435,18 @@ def format_knowledge_base_entries(extractions: list[dict], deep_dives: dict[str,
             md += "\n### Deep Dive\n\n**Timestamped Segments:**\n"
             for seg in dd.get("timestamped_segments") or []:
                 if seg.get("signal_level") == "LOW":
-                    md += f'- {seg["start"]}-{seg["end"]} — {seg["title"]} (low signal, skip)\n'
+                    md += f'- {seg.get("start", "?")}-{seg.get("end", "?")} — {seg.get("title", "")} (low signal, skip)\n'
                 else:
-                    md += f'- {seg["start"]}-{seg["end"]} — **{seg["title"]}**\n'
+                    md += f'- {seg.get("start", "?")}-{seg.get("end", "?")} — **{seg.get("title", "")}**\n'
                     exp = seg.get("expanded")
                     if exp:
                         for q in exp.get("key_quotes") or []:
-                            md += f'  - {q["speaker"]}: "{q["quote"]}" ({q.get("timestamp", "?")})\n'
+                            # The L2 model occasionally returns a quote object without
+                            # "quote" (2026-12-06 crash lost every RSS extraction). Skip it.
+                            text = q.get("quote") or q.get("text")
+                            if not text:
+                                continue
+                            md += f'  - {q.get("speaker", "?")}: "{text}" ({q.get("timestamp", "?")})\n'
                         if exp.get("sales_relevance"):
                             md += f'  - Takeaway: {exp["sales_relevance"]}\n'
             cpm = dd.get("companies_products_mentioned") or []
