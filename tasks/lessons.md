@@ -524,3 +524,13 @@ unchecked assertions.
 - **Rule:** Never invent a commercial mechanism (a quote, bundle, SKU or contract) a rival doesn't publish. Name the real pieces the founder would buy.
 - **Mistake:** Execution plays were packed into one sentence with steps missing ("Start with one block... move to a commitment...").
 - **Rule:** A multi-step play is a numbered list: why the step comes first, what the product does in plain words, any gate (allowlist, account team), the price signal. Concise, but no skipped steps.
+
+## 2026-12-07 — Draft shipped without most of the week's RSS/podcast signal
+- **Mistake:** After the Stage 3b crash was fixed and Stage 4 re-run, I shipped the redraft because Stage 4 had *read* all 49 episodes. Its lineup still left out 6 of 10 HIGH episodes (Garman/re:Invent, AI Factories, River AI, Socher, Dell). Simon: "rerun this with all of the podcasts and rss. there's important stuff in there."
+- **Rule:** Feeding a source to Stage 4 is not the same as covering it. Before the PR goes to Simon, list every HIGH podcast/RSS episode (`awk` on "Editorial Signal:** HIGH") and say where each one landed, or why it was cut. If major ones are missing, hand-edit `drafts/<date>-lineup.md` and run `npm run redraft`. A blind rerun re-picks the same lineup.
+- **Also:** Redrafts invent Stratechery slugs. The KB URL is `?access_token=` plus a JWT whose `ent.uri` holds the real `stratechery.com/?p=NNNNN`. Decode that and link it, and never commit the token.
+
+## 2026-12-07 — Skipped /plan-review before asking Simon to approve a plan
+- **Mistake:** Wrote the crash-safety plan and asked Simon "go ahead?" without running `/plan-review`. The review then found a false fact (raw JSON is written BEFORE the KB, not after), a design flaw that would have silenced the exact failing stage (status kept in a variable inside background subshells), and a retry that would recreate the bookmark-dedup trap.
+- **Rule:** Every written plan gets `/plan-review` BEFORE it goes to Simon for approval. Never ask "approve this plan?" on an unreviewed plan.
+- **Also:** the skill's Gemini model ID had gone stale (`gemini-4-argon-medium` no longer exists in Antigravity); now `gemini-4-neon-medium`. If agy says "invalid model selection", the call never ran, so one retry with a listed model doesn't count against the two-call limit.
