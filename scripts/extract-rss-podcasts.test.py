@@ -30,6 +30,16 @@ os.environ["RSS_SKILLS_DIR"] = str(SCRATCH / "skills")
 os.environ["RSS_RAW_DIR"] = str(SCRATCH / "raw")
 os.environ["RSS_CACHE_DIR"] = str(SCRATCH / "cache")
 
+# The CI runner (GitHub Actions) has no Python packages installed, and these
+# tests never touch the network. Stand in for the two network libraries when
+# they are missing so `npm test` passes there; locally the real ones load.
+import types
+for _name in ("feedparser", "requests"):
+    try:
+        __import__(_name)
+    except ModuleNotFoundError:
+        sys.modules[_name] = types.ModuleType(_name)
+
 # The filename has hyphens, so a plain `import` can't load it.
 SCRIPT = Path(__file__).resolve().parent / "extract-rss-podcasts.py"
 spec = importlib.util.spec_from_file_location("extract_rss_podcasts", SCRIPT)
