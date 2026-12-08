@@ -39,6 +39,17 @@ for _name in ("feedparser", "requests"):
         __import__(_name)
     except ModuleNotFoundError:
         sys.modules[_name] = types.ModuleType(_name)
+# main() imports google.genai lazily and builds a Client; the cached-rerun
+# test never calls it, so an inert stand-in is enough on the runner.
+try:
+    from google import genai  # noqa: F401
+except ImportError:
+    _google = sys.modules.get("google") or types.ModuleType("google")
+    _genai = types.ModuleType("google.genai")
+    _genai.Client = lambda *a, **k: object()
+    _google.genai = _genai
+    sys.modules["google"] = _google
+    sys.modules["google.genai"] = _genai
 
 # The filename has hyphens, so a plain `import` can't load it.
 SCRIPT = Path(__file__).resolve().parent / "extract-rss-podcasts.py"
