@@ -211,6 +211,81 @@ assert_contains "source_inventory: no alert when YouTube episodes exist" "$out" 
 CONTINUED"
 rm -rf "$inv_home"
 
+# --- Source-stage retry + failure alerts -----------------------------------
+# On 2026-12-06 Stage 3b (RSS podcasts, a BACKGROUND subshell) crashed, the run
+# said "Continuing..." and the PR opened with no warning. run_stage retries once
+# and records a second failure in a status FILE, because a variable set in a
+# background subshell never reaches the parent. These run the real functions.
+run_stages() {
+  local status_dir="$1" body="$2"
+  bash -c "
+    set -euo pipefail
+    LOG_FILE=/dev/null
+    STAGE_STATUS_DIR='$status_dir'
+    RETRY_WAIT=0
+    SOURCE_ALERTS=''
+    log() { :; }
+    $(extract_function run_stage)
+    $(extract_function stage_failure_alerts)
+    $body
+    echo CONTINUED
+  " 2>&1
+}
+
+# A stub command that fails its first N calls, counting calls in a file.
+stub_dir="$(mktemp -d)"
+cat > "$stub_dir/flaky" <<'STUB'
+#!/bin/bash
+count_file="$1"; fail_times="$2"
+n=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$count_file"
+[ "$n" -gt "$fail_times" ]
+STUB
+chmod +x "$stub_dir/flaky"
+
+st="$(mktemp -d)"
+out="$(run_stages "$st" "run_stage 3b 'RSS podcasts' /tmp '$stub_dir/flaky' '$st/calls' 1; stage_failure_alerts; echo \"PREFIX=[\$PARTIAL_PREFIX]\"")"
+assert_contains "run_stage retries a stage that fails once" "$(cat "$st/calls")" "2"
+assert_contains "a stage that recovers on retry is not marked failed" "$(ls "$st"/*.failed 2>/dev/null | wc -l | tr -d ' ')" "0"
+assert_contains "a recovered stage gives no PARTIAL prefix" "$out" "PREFIX=[]"
+rm -rf "$st"
+
+st="$(mktemp -d)"
+out="$(run_stages "$st" "run_stage 3c 'lab news' /tmp '$stub_dir/flaky' '$st/calls' 5; stage_failure_alerts; echo \"PREFIX=[\$PARTIAL_PREFIX]\"; echo \"ALERTS=\$SOURCE_ALERTS\"")"
+assert_contains "run_stage tries exactly twice" "$(cat "$st/calls")" "2"
+assert_contains "a stage failing twice writes a status file" "$(ls "$st")" "3c.failed"
+assert_contains "the pipeline continues after a twice-failed stage" "$out" "CONTINUED"
+assert_contains "a twice-failed stage gets a PR alert" "$out" "Stage 3c: lab news — failed twice"
+assert_contains "a twice-failed stage marks the PR PARTIAL" "$out" "PREFIX=[⚠ PARTIAL — ]"
+rm -rf "$st"
+
+# THE regression: the failing stage runs in a background subshell, exactly as
+# 3a/3b do in the pipeline. The alert must still reach the parent.
+st="$(mktemp -d)"
+out="$(run_stages "$st" "run_stage 3b 'RSS podcasts' /tmp '$stub_dir/flaky' '$st/calls' 5 & pid=\$!; wait \$pid || true; stage_failure_alerts; echo \"PREFIX=[\$PARTIAL_PREFIX]\"; echo \"ALERTS=\$SOURCE_ALERTS\"")"
+assert_contains "a background stage's failure reaches the parent's PR alert" "$out" "Stage 3b: RSS podcasts — failed twice"
+assert_contains "a background stage's failure marks the PR PARTIAL" "$out" "PREFIX=[⚠ PARTIAL — ]"
+rm -rf "$st"
+
+# Bookmarks: once the raw file exists, a retry would dedup against it and build
+# an empty KB (2026-07-06). The guard file stops the retry and says to rebuild.
+st="$(mktemp -d)"; touch "$st/bookmarks-raw-today.json"
+out="$(run_stages "$st" "RETRY_GUARD_FILE='$st/bookmarks-raw-today.json' run_stage 1 'X bookmarks' /tmp '$stub_dir/flaky' '$st/calls' 5; stage_failure_alerts; echo \"PREFIX=[\$PARTIAL_PREFIX]\"")"
+assert_contains "bookmarks are not retried once the raw file exists" "$(cat "$st/calls")" "1"
+assert_contains "the bookmark alert says to rebuild from the raw file" "$(cat "$st/1.failed")" "rebuild the KB from that file"
+assert_contains "a guarded bookmark failure still marks the PR PARTIAL" "$out" "PREFIX=[⚠ PARTIAL — ]"
+rm -rf "$st" "$stub_dir"
+
+# Wiring: every source stage goes through run_stage, and the title prefix is
+# applied once, after both PR_TITLE branches (lineup gate + normal edition).
+for stage in "run_stage 3a" "run_stage 3b" "run_stage 1 " "run_stage 1b" "run_stage 2 " "run_stage 3c"; do
+  assert_contains "pipeline runs '$stage' through the retry helper" "$(grep -c -- "$stage" "$PIPELINE")" "1"
+done
+assert_contains "PARTIAL prefix applied once, covering both PR_TITLE branches" \
+  "$(grep -c 'PR_TITLE="${PARTIAL_PREFIX}${PR_TITLE}"' "$PIPELINE")" "1"
+assert_contains "stage_failure_alerts runs before the PR body is built" \
+  "$(grep -c '^stage_failure_alerts$' "$PIPELINE")" "1"
+
 if [ "$failed" -gt 0 ]; then
   echo ""
   echo "generate-weekly.test.sh: $failed FAILED, $passed passed"
