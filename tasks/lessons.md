@@ -529,3 +529,8 @@ unchecked assertions.
 - **Mistake:** Wrote the crash-safety plan and asked Simon "go ahead?" without running `/plan-review`. The review then found a false fact (raw JSON is written BEFORE the KB, not after), a design flaw that would have silenced the exact failing stage (status kept in a variable inside background subshells), and a retry that would recreate the bookmark-dedup trap.
 - **Rule:** Every written plan gets `/plan-review` BEFORE it goes to Simon for approval. Never ask "approve this plan?" on an unreviewed plan.
 - **Also:** the skill's Gemini model ID had gone stale (`gemini-4-argon-medium` no longer exists in Antigravity); now `gemini-4-neon-medium`. If agy says "invalid model selection", the call never ran, so one retry with a listed model doesn't count against the two-call limit.
+
+## 2026-12-08 — Merged a PR that broke every deploy
+- **Mistake:** #226 added a Python test importing `feedparser`. It passed on Simon's Mac, so I merged it; the GitHub Pages runner has no Python packages, `npm test` failed there, and the next deploy (the Edition 42 audio) never built. Earlier the same day #224's deploy had also failed (a GitHub-side glitch) and I reported "merged" without checking.
+- **Rule:** "Merged" is not "live." After every merge to main, watch the Deploy to GitHub Pages run to success and fetch the live page before reporting done.
+- **Rule:** A new Python test must pass with its third-party imports hidden (the runner installs only npm packages). Stub them in the test or import them lazily in the script, as `fetch-bookmarks.test.py` does for twikit.
