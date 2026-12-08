@@ -32,6 +32,69 @@ LOG_FILE="${LOG_DIR}/generate-$(date +%Y-%m-%d).log"
 
 log() { echo "[$(date '+%H:%M:%S')] $*" | tee -a "$LOG_FILE"; }
 
+# ---------------------------------------------------------------------------
+# Source-stage runner: retry once, then record the failure in a FILE.
+#
+# Why a file and not a variable: Stages 3a/3b run in background subshells,
+# and a variable set in a subshell dies with it. On 2026-12-06 Stage 3b
+# (RSS podcasts) crashed, the run logged "Continuing..." and the PR opened
+# with no warning — the edition first shipped without 15 RSS episodes.
+# A retry fixes transient failures (2026-09-20: `claude -p` dropped its
+# connection mid-run). A stage that fails twice gets <id>.failed here, which
+# becomes a ⚠️ line in the PR body and a "⚠ PARTIAL — " title prefix.
+#
+# RETRY_GUARD_FILE (optional, set per call): if that file exists after the
+# first failure, do NOT retry. Used for bookmarks: the fetch dedups against
+# raw files, so retrying after the raw file was written yields "0 new" and an
+# empty KB (the 2026-07-06 stranded-bookmarks trap). Rebuild from it instead.
+# ---------------------------------------------------------------------------
+RETRY_WAIT=${RETRY_WAIT:-60}
+STAGE_STATUS_DIR="${STAGE_STATUS_DIR:-${LOG_DIR}/stage-status-$(date +%Y-%m-%d)}"
+
+run_stage() {
+  local id="$1" label="$2" dir="$3"
+  shift 3
+  local attempt
+  for attempt in 1 2; do
+    log "Stage ${id}: ${label} (attempt ${attempt})..."
+    if ( cd "$dir" && "$@" ) >> "$LOG_FILE" 2>&1; then
+      log "Stage ${id} complete: ${label}."
+      return 0
+    fi
+    if [ "$attempt" -eq 1 ]; then
+      if [ -n "${RETRY_GUARD_FILE:-}" ] && [ -f "$RETRY_GUARD_FILE" ]; then
+        log "WARN: Stage ${id} failed (${label}) after writing $(basename "$RETRY_GUARD_FILE"); not retrying — a retry would dedup against it and build an empty KB."
+        printf '%s — failed after writing %s; rebuild the KB from that file, do not re-fetch.\n' \
+          "$label" "$(basename "$RETRY_GUARD_FILE")" > "${STAGE_STATUS_DIR}/${id}.failed"
+        return 0
+      fi
+      log "WARN: Stage ${id} failed (${label}). Retrying in ${RETRY_WAIT}s..."
+      sleep "$RETRY_WAIT"
+    fi
+  done
+  log "WARN: Stage ${id} failed twice (${label}). Continuing without it."
+  printf '%s — failed twice; this edition was drafted without it.\n' "$label" > "${STAGE_STATUS_DIR}/${id}.failed"
+  return 0
+}
+
+# After all extraction stages: turn status files into PR alerts and a title
+# prefix. Appends to SOURCE_ALERTS (set by source_inventory) and sets
+# PARTIAL_PREFIX.
+stage_failure_alerts() {
+  PARTIAL_PREFIX=""
+  local f found=0
+  for f in "$STAGE_STATUS_DIR"/*.failed; do
+    [ -f "$f" ] || continue
+    found=1
+    SOURCE_ALERTS="${SOURCE_ALERTS:-}> ⚠️ **Stage $(basename "$f" .failed): $(cat "$f")** See \`${LOG_FILE}\`, fix the cause, rerun the stage, then redraft."$'\n'
+  done
+  if [ "$found" -eq 1 ]; then
+    PARTIAL_PREFIX="⚠ PARTIAL — "
+    log "WARN: stage failures recorded in ${STAGE_STATUS_DIR}; PR will be marked PARTIAL."
+  fi
+  return 0
+}
+
 # Monday's date (Sunday + 1 day). Override with the MONDAY_DATE env var when
 # running the pipeline manually on a day other than Sunday.
 MONDAY_DATE=${MONDAY_DATE:-$(date -v+1d +%Y-%m-%d)}
@@ -91,56 +154,33 @@ log "--- Starting extractions ---"
 # Record pipeline start (used by freshness check below)
 PIPELINE_START_EPOCH=$(date +%s)
 
+# Fresh status dir per run, so a same-day rerun doesn't inherit old failures.
+rm -rf "$STAGE_STATUS_DIR"
+mkdir -p "$STAGE_STATUS_DIR"
+
 # Stage 3a: Extract YouTube podcasts (background)
-(
-  log "Stage 3a: Extracting YouTube podcasts..."
-  cd "$BRIEF_SIGNAL_DIR"
-  if node scripts/extract-podcasts.js >> "$LOG_FILE" 2>&1; then
-    log "Stage 3a complete: YouTube podcasts extracted."
-  else
-    log "WARN: Stage 3a failed (YouTube podcast extraction). Continuing..."
-  fi
-) &
+run_stage 3a "YouTube podcasts" "$BRIEF_SIGNAL_DIR" node scripts/extract-podcasts.js &
 PID_PODCASTS_YT=$!
 
-# Stage 3b: Extract RSS podcasts (background)
-(
-  log "Stage 3b: Extracting RSS podcasts (Acquired, mlx-whisper)..."
-  cd "$BRIEF_SIGNAL_DIR"
-  if python3 scripts/extract-rss-podcasts.py >> "$LOG_FILE" 2>&1; then
-    log "Stage 3b complete: RSS podcasts extracted."
-  else
-    log "WARN: Stage 3b failed (RSS podcast extraction). Continuing..."
-  fi
-) &
+# Stage 3b: Extract RSS podcasts (background). A retry is cheap: the script
+# caches each episode's transcript and extraction (~/info-agg/prompts/rss-cache).
+run_stage 3b "RSS podcasts" "$BRIEF_SIGNAL_DIR" python3 scripts/extract-rss-podcasts.py &
 PID_PODCASTS_RSS=$!
 
 # Stage 1: Extract X bookmarks (SERIAL — foreground, do not background)
-log "Stage 1: Extracting X bookmarks (foreground, serial)..."
-(
-  cd "$INFO_AGG_DIR"
+RETRY_GUARD_FILE="$INFO_AGG_DIR/prompts/bookmarks-raw-$(date +%Y-%m-%d).json" \
+  run_stage 1 "X bookmarks" "$INFO_AGG_DIR" \
   claude -p --dangerously-skip-permissions --no-session-persistence "Run /extract-bookmarks"
-) >> "$LOG_FILE" 2>&1 && log "Stage 1 complete: bookmarks extracted." \
-                    || log "WARN: Stage 1 failed (bookmark extraction). Continuing..."
 
 # Stage 1b: Enrich bookmarks with linked-article content (deterministic safety
 # net — the extract-bookmarks skill also runs this, but the call is idempotent
 # so a second run only fetches anything still missing). This fetches the bodies
 # of articles that bookmarks LINK OUT to, which fetch-bookmarks.py does not.
-log "Stage 1b: Enriching bookmarks with linked-article content..."
-(
-  cd "$BRIEF_SIGNAL_DIR"
-  python3 scripts/enrich-bookmarks.py
-) >> "$LOG_FILE" 2>&1 && log "Stage 1b complete: linked articles enriched." \
-                    || log "WARN: Stage 1b failed (bookmark enrichment). Continuing..."
+run_stage 1b "bookmark article enrichment" "$BRIEF_SIGNAL_DIR" python3 scripts/enrich-bookmarks.py
 
 # Stage 2: Extract YouTube playlist (SERIAL — foreground, do not background)
-log "Stage 2: Extracting YouTube playlist (foreground, serial)..."
-(
-  cd "$INFO_AGG_DIR"
+run_stage 2 "YouTube playlist" "$INFO_AGG_DIR" \
   claude -p --dangerously-skip-permissions --no-session-persistence "Run /extract-playlist $PLAYLIST_URL"
-) >> "$LOG_FILE" 2>&1 && log "Stage 2 complete: playlist extracted." \
-                    || log "WARN: Stage 2 failed (playlist extraction). Continuing..."
 
 # Wait for background extractions to finish
 log "Waiting for background extractions (Stages 3a/3b) to complete..."
@@ -148,13 +188,11 @@ wait $PID_PODCASTS_YT || true
 wait $PID_PODCASTS_RSS || true
 
 # Stage 3c: Lab news. Inline rather than backgrounded — it is four HTTP GETs and
-# finishes in ~2s, which does not warrant a PID and a `wait`. The `|| log` is not
-# decoration: under `set -e` an unwrapped failure here would abort the run before
-# Stage 4, and a lab having a bad gateway must never cost us the briefing.
-log "Stage 3c: Fetching lab news (Anthropic, OpenAI, DeepMind, Google Cloud)..."
-node "$BRIEF_SIGNAL_DIR/scripts/fetch-lab-news.js" >> "$LOG_FILE" 2>&1 \
-  && log "Stage 3c complete: lab news extracted." \
-  || log "WARN: Stage 3c failed (lab news). Continuing..."
+# finishes in ~2s, which does not warrant a PID and a `wait`. run_stage always
+# returns 0, which matters: under `set -e` an unwrapped failure here would abort
+# the run before Stage 4, and a lab having a bad gateway must never cost us the
+# briefing.
+run_stage 3c "lab news" "$BRIEF_SIGNAL_DIR" node scripts/fetch-lab-news.js
 
 log "--- All extractions complete ---"
 
@@ -569,6 +607,7 @@ else
 fi
 
 source_inventory
+stage_failure_alerts
 
 if [ "$LINEUP_GATE" = "1" ]; then
   PR_TITLE="Lineup for review: Week of ${MONDAY_DATE}"
@@ -623,6 +662,8 @@ Subscriber email is sent when the audio PR is merged.${THEME_SECTION}${BRAID_SEC
 PREOF
 )"
 fi
+# Applies to both title branches above (lineup gate and normal edition).
+PR_TITLE="${PARTIAL_PREFIX}${PR_TITLE}"
 
 gh pr create \
   --repo "$REPO" \

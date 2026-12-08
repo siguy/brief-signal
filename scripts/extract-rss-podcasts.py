@@ -12,6 +12,7 @@ Output merges into the same knowledge base files the YouTube podcast pipeline wr
 Requires: GOOGLE_API_KEY environment variable, feedparser, requests, mlx_whisper
 """
 
+import hashlib
 import json
 import os
 import re
@@ -33,8 +34,17 @@ PROJECT_DIR = SCRIPT_DIR.parent
 CONFIG_PATH = PROJECT_DIR / "config" / "podcasts.json"
 L1_PROMPT_PATH = SCRIPT_DIR / "podcast-extraction-prompt.md"
 L2_PROMPT_PATH = SCRIPT_DIR / "podcast-deep-dive-prompt.md"
-SKILLS_DIR = Path.home() / "skills"
-RAW_DIR = Path.home() / "info-agg" / "prompts"
+# Output dirs can be redirected (RSS_SKILLS_DIR / RSS_RAW_DIR) so tests and
+# verification runs never write the live dated files. A live write would make
+# next Sunday's dedup skip those episodes as "already extracted".
+SKILLS_DIR = Path(os.environ.get("RSS_SKILLS_DIR") or Path.home() / "skills")
+RAW_DIR = Path(os.environ.get("RSS_RAW_DIR") or Path.home() / "info-agg" / "prompts")
+# Per-episode checkpoint: transcript + extraction + deep dive, keyed by episode
+# URL (not by date, so a Monday rerun of a Sunday run still finds it). On
+# 2026-12-06 a formatting crash after ~50 min of whisper lost all 15 episodes
+# because everything lived in memory; with this cache a rerun takes minutes.
+CACHE_DIR = Path(os.environ.get("RSS_CACHE_DIR") or RAW_DIR / "rss-cache")
+CACHE_MAX_AGE_DAYS = 21
 TMP_DIR = Path("/tmp/brief-signal-rss")
 
 # ---------------------------------------------------------------------------
@@ -377,6 +387,125 @@ def _str(v) -> str:
     return v if isinstance(v, str) else json.dumps(v)
 
 
+def _get(obj, key: str, default: str = "?"):
+    """Read one field of a model-returned item without trusting its shape.
+
+    Gemini output is not schema-checked: an item can miss a key or be a bare
+    string. A bare `item["key"]` raised KeyError on 2026-12-06 and lost the
+    whole batch, so every formatter reads through this instead.
+    """
+    if isinstance(obj, dict):
+        v = obj.get(key)
+        return default if v is None or v == "" else v
+    return default
+
+
+def _text(obj, *keys: str) -> str:
+    """The main text of an item: the item itself if it is a string, else the
+    first non-empty key. Empty string means "nothing usable — skip the item"."""
+    if isinstance(obj, str):
+        return obj.strip()
+    for k in keys:
+        v = _get(obj, k, "")
+        if v:
+            return _str(v)
+    return ""
+
+
+def episode_url_of(ep: dict) -> str:
+    return ep.get("episode_url") or ep.get("url", "")
+
+
+def format_episode_entry(ep: dict, dd: dict | None) -> str:
+    """One episode's KB entry. Every model-returned item is read through
+    _get/_text: a malformed item is skipped or defaulted, never fatal."""
+    ep_num = f" {ep['episode_number']}" if ep.get("episode_number") else ""
+    md = f'## {_get(ep, "podcast_name")}{ep_num} ({ep.get("date") or "unknown"}) — "{_get(ep, "episode_title", "Untitled")}"\n'
+    md += f'**Source:** [{_get(ep, "podcast_name")} (RSS)]({episode_url_of(ep)})\n'
+    # Label MUST match extract-podcasts.js — this stage appends to the same
+    # KB file, so two spellings would put two names for one field in one
+    # document. See the two-grade comment in extract-podcasts.js.
+    md += f'**Duration:** {ep.get("duration_min") or "?"} min | **Editorial Signal:** {ep.get("signal_rating", "?")}\n\n'
+
+    # Notable Quotes
+    md += "### Notable Quotes\n"
+    quote_lines = []
+    for q in ep.get("notable_quotes") or []:
+        text = _text(q, "quote", "text")
+        if text:
+            quote_lines.append(f'- "{text}" — {_get(q, "speaker")} ({_get(q, "timestamp")})\n')
+    md += "".join(quote_lines) or "- No notable quotes extracted\n"
+
+    # Signal Analysis
+    md += "\n### Signal Analysis\n"
+    for c in ep.get("consensus_signals") or []:
+        text = _text(c, "signal")
+        if text:
+            md += f"- **Consensus:** {text}\n"
+    for d in ep.get("debate_points") or []:
+        topic = _text(d, "topic")
+        if not topic:
+            continue
+        md += f"- **Debate:** {topic}"
+        for pos in _get(d, "positions", []) or []:
+            position = _text(pos, "position")
+            if position:
+                md += f'\n  - {_get(pos, "speaker")}: {position}'
+        md += "\n"
+    for i in ep.get("intent_signals") or []:
+        text = _text(i, "signal")
+        if text:
+            md += f"- **Intent Signal:** {text}\n"
+
+    gcp = ep.get("gcp_intelligence")
+    if isinstance(gcp, dict):
+        md += f'- **GCP Relevance:** {gcp.get("relevance", "?")} — {gcp.get("relevance_reason", "")}\n'
+        for m in gcp.get("migration_signals") or []:
+            md += f"  - Migration: {_str(m)}\n"
+        for p in gcp.get("pain_points") or []:
+            md += f"  - Pain point: {_str(p)}\n"
+        comp = gcp.get("competitive_mentions") or []
+        if comp:
+            md += f'  - Competitive: {", ".join(_str(c) for c in comp)}\n'
+        for b in gcp.get("budget_data") or []:
+            md += f"  - Budget: {_str(b)}\n"
+        for u in gcp.get("undecided_moments") or []:
+            md += f"  - Open decision: {_str(u)}\n"
+
+    # Deep dive
+    if isinstance(dd, dict):
+        md += "\n### Deep Dive\n\n**Timestamped Segments:**\n"
+        for seg in dd.get("timestamped_segments") or []:
+            span = f'{_get(seg, "start")}-{_get(seg, "end")}'
+            title = _get(seg, "title", "")
+            if _get(seg, "signal_level", "") == "LOW":
+                md += f"- {span} — {title} (low signal, skip)\n"
+                continue
+            md += f"- {span} — **{title}**\n"
+            exp = _get(seg, "expanded", None)
+            if isinstance(exp, dict):
+                for q in exp.get("key_quotes") or []:
+                    text = _text(q, "quote", "text")
+                    if text:
+                        md += f'  - {_get(q, "speaker")}: "{text}" ({_get(q, "timestamp")})\n'
+                if exp.get("sales_relevance"):
+                    md += f'  - Takeaway: {exp["sales_relevance"]}\n'
+        names = [n for n in (_text(c, "name") for c in dd.get("companies_products_mentioned") or []) if n]
+        if names:
+            md += f'\n**Companies/Products Mentioned:** {", ".join(names)}\n'
+        number_lines = []
+        for n in dd.get("key_numbers") or []:
+            figure = _text(n, "figure")
+            if figure:
+                number_lines.append(
+                    f'- "{figure}" — {_get(n, "context", "")} ({_get(n, "speaker")}, {_get(n, "timestamp")})\n'
+                )
+        if number_lines:
+            md += "**Key Numbers:**\n" + "".join(number_lines)
+
+    return md + "\n---\n\n"
+
+
 def format_knowledge_base_entries(extractions: list[dict], deep_dives: dict[str, dict]) -> str:
     """Format extraction entries as knowledge base markdown. Matches JS formatKnowledgeBase body."""
     order = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
@@ -384,82 +513,12 @@ def format_knowledge_base_entries(extractions: list[dict], deep_dives: dict[str,
 
     md = ""
     for ep in sorted_eps:
-        ep_num = f" {ep['episode_number']}" if ep.get("episode_number") else ""
-        md += f'## {ep["podcast_name"]}{ep_num} ({ep.get("date", "unknown")}) — "{ep["episode_title"]}"\n'
-        md += f'**Source:** [{ep["podcast_name"]} (RSS)]({ep.get("episode_url") or ep.get("url", "")})\n'
-        # Label MUST match extract-podcasts.js — this stage appends to the same
-        # KB file, so two spellings would put two names for one field in one
-        # document. See the two-grade comment in extract-podcasts.js.
-        md += f'**Duration:** {ep.get("duration_min") or "?"} min | **Editorial Signal:** {ep.get("signal_rating", "?")}\n\n'
-
-        # Notable Quotes
-        md += "### Notable Quotes\n"
-        quotes = ep.get("notable_quotes") or []
-        if quotes:
-            for q in quotes:
-                md += f'- "{q["quote"]}" — {q["speaker"]} ({q.get("timestamp", "?")})\n'
-        else:
-            md += "- No notable quotes extracted\n"
-
-        # Signal Analysis
-        md += "\n### Signal Analysis\n"
-        for c in ep.get("consensus_signals") or []:
-            md += f'- **Consensus:** {c["signal"]}\n'
-        for d in ep.get("debate_points") or []:
-            md += f'- **Debate:** {d["topic"]}'
-            for p in d.get("positions") or []:
-                md += f'\n  - {p["speaker"]}: {p["position"]}'
-            md += "\n"
-        for i in ep.get("intent_signals") or []:
-            md += f'- **Intent Signal:** {i["signal"]}\n'
-
-        gcp = ep.get("gcp_intelligence")
-        if gcp:
-            md += f'- **GCP Relevance:** {gcp.get("relevance", "?")} — {gcp.get("relevance_reason", "")}\n'
-            for m in gcp.get("migration_signals") or []:
-                md += f"  - Migration: {_str(m)}\n"
-            for p in gcp.get("pain_points") or []:
-                md += f"  - Pain point: {_str(p)}\n"
-            comp = gcp.get("competitive_mentions") or []
-            if comp:
-                md += f'  - Competitive: {", ".join(_str(c) for c in comp)}\n'
-            for b in gcp.get("budget_data") or []:
-                md += f"  - Budget: {_str(b)}\n"
-            for u in gcp.get("undecided_moments") or []:
-                md += f"  - Open decision: {_str(u)}\n"
-
-        # Deep dive
-        ep_url = ep.get("episode_url") or ep.get("url", "")
-        dd = deep_dives.get(ep_url)
-        if dd:
-            md += "\n### Deep Dive\n\n**Timestamped Segments:**\n"
-            for seg in dd.get("timestamped_segments") or []:
-                if seg.get("signal_level") == "LOW":
-                    md += f'- {seg.get("start", "?")}-{seg.get("end", "?")} — {seg.get("title", "")} (low signal, skip)\n'
-                else:
-                    md += f'- {seg.get("start", "?")}-{seg.get("end", "?")} — **{seg.get("title", "")}**\n'
-                    exp = seg.get("expanded")
-                    if exp:
-                        for q in exp.get("key_quotes") or []:
-                            # The L2 model occasionally returns a quote object without
-                            # "quote" (2026-12-06 crash lost every RSS extraction). Skip it.
-                            text = q.get("quote") or q.get("text")
-                            if not text:
-                                continue
-                            md += f'  - {q.get("speaker", "?")}: "{text}" ({q.get("timestamp", "?")})\n'
-                        if exp.get("sales_relevance"):
-                            md += f'  - Takeaway: {exp["sales_relevance"]}\n'
-            cpm = dd.get("companies_products_mentioned") or []
-            if cpm:
-                md += f'\n**Companies/Products Mentioned:** {", ".join(c["name"] for c in cpm)}\n'
-            kn = dd.get("key_numbers") or []
-            if kn:
-                md += "**Key Numbers:**\n"
-                for n in kn:
-                    md += f'- "{n["figure"]}" — {n["context"]} ({n["speaker"]}, {n.get("timestamp", "?")})\n'
-
-        md += "\n---\n\n"
-
+        # Backstop only: the item-level guards above should make this
+        # unreachable. If it fires, one episode is lost, not the batch.
+        try:
+            md += format_episode_entry(ep, deep_dives.get(episode_url_of(ep)))
+        except Exception as e:
+            warn(f"Skipped KB entry for {ep.get('episode_title', '?')}: {e}")
     return md
 
 
@@ -487,20 +546,18 @@ def format_organized_table_entries(extractions: list[dict]) -> str:
     """Format table rows for the organized table. Uses [Listen] instead of [Watch] for RSS."""
     md = ""
     n = 1
-    for ep in [e for e in extractions if e.get("signal_rating") == "HIGH"]:
-        url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | [Listen]({url}) |\n'
-        n += 1
-    # MEDIUM
-    for ep in [e for e in extractions if e.get("signal_rating") == "MEDIUM"]:
-        url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | {(ep.get("gcp_intelligence") or {}).get("relevance", "?")} | [Listen]({url}) |\n'
-        n += 1
-    # LOW
-    for ep in [e for e in extractions if e.get("signal_rating") == "LOW"]:
-        url = ep.get("episode_url") or ep.get("url", "")
-        md += f'| {n} | {ep["podcast_name"]} | **{ep["episode_title"]}** | {ep.get("duration_min") or "?"}min | [Listen]({url}) |\n'
-        n += 1
+    for rating in ("HIGH", "MEDIUM", "LOW"):
+        for ep in [e for e in extractions if e.get("signal_rating") == rating]:
+            name = _get(ep, "podcast_name")
+            title = _get(ep, "episode_title", "Untitled")
+            duration = ep.get("duration_min") or "?"
+            link = f"[Listen]({episode_url_of(ep)})"
+            if rating == "LOW":
+                md += f"| {n} | {name} | **{title}** | {duration}min | {link} |\n"
+            else:
+                relevance = _get(ep.get("gcp_intelligence"), "relevance")
+                md += f"| {n} | {name} | **{title}** | {duration}min | {relevance} | {link} |\n"
+            n += 1
     return md
 
 
@@ -525,7 +582,14 @@ def format_organized_table_header(total: int, today: str) -> str:
 # ---------------------------------------------------------------------------
 
 def merge_raw_json(new_entries: list[dict], today: str) -> None:
-    """Write or append to podcasts-raw-YYYY-MM-DD.json."""
+    """Merge into podcasts-raw-YYYY-MM-DD.json by episode_url.
+
+    WRITTEN LAST, after the KB and table: this file is what the next run's
+    dedup (load_previous_episode_urls) reads, so writing it first meant a crash
+    in a later write stranded those episodes for good. Merging by URL (a rerun
+    replaces its old entry) keeps a retry from duplicating anything. The
+    YouTube stage, which shares this file, does the same by video_id.
+    """
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     raw_path = RAW_DIR / f"podcasts-raw-{today}.json"
 
@@ -536,14 +600,18 @@ def merge_raw_json(new_entries: list[dict], today: str) -> None:
         except Exception:
             pass
 
-    # Assign IDs continuing from existing
-    start_id = len(existing) + 1
+    new_urls = {e["episode_url"] for e in new_entries if e.get("episode_url")}
+    kept = [e for e in existing if e.get("episode_url") not in new_urls]
+    replaced = len(existing) - len(kept)
+
+    # Assign IDs continuing from what is kept
+    start_id = len(kept) + 1
     for i, entry in enumerate(new_entries):
         entry["id"] = str(start_id + i)
 
-    combined = existing + new_entries
+    combined = kept + new_entries
     raw_path.write_text(json.dumps(combined, indent=2), encoding="utf-8")
-    log(f"Raw JSON: {raw_path} ({len(new_entries)} new, {len(combined)} total)")
+    log(f"Raw JSON: {raw_path} ({len(new_entries)} new, {replaced} replaced, {len(combined)} total)")
 
 
 def ensure_knowledge_base_exists(today: str) -> None:
@@ -566,8 +634,19 @@ def ensure_knowledge_base_exists(today: str) -> None:
         log(f"Knowledge base: wrote empty {kb_path}")
 
 
+def already_in_file(path: Path, extractions: list[dict]) -> set[str]:
+    """Episode URLs from this batch that a file already links to — a rerun
+    after a crash between writes must not append them twice."""
+    if not path.exists():
+        return set()
+    text = path.read_text()
+    return {u for u in (episode_url_of(e) for e in extractions) if u and f"]({u})" in text}
+
+
 def merge_knowledge_base(entries_md: str, extractions: list[dict], deep_dives: dict, today: str) -> None:
-    """Write or append to podcasts-knowledge-base-YYYY-MM-DD.md."""
+    """Write or append to podcasts-knowledge-base-YYYY-MM-DD.md.
+
+    Callers pass only episodes not already in the file (see already_in_file)."""
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     kb_path = SKILLS_DIR / f"podcasts-knowledge-base-{today}.md"
 
@@ -598,6 +677,78 @@ def merge_organized_table(table_rows: str, extractions: list[dict], today: str) 
         header = format_organized_table_header(len(extractions), today)
         org_path.write_text(header + table_rows, encoding="utf-8")
         log(f"Organized table: created {org_path}")
+
+
+def write_outputs(extractions: list[dict], deep_dives: dict, raw_entries: list[dict], today: str) -> None:
+    """Write the three dated files in a crash-safe order: KB, then table, then
+    raw JSON LAST (it drives next run's dedup). Each file skips episodes it
+    already holds, so rerunning after a crash between writes is safe."""
+    kb_path = SKILLS_DIR / f"podcasts-knowledge-base-{today}.md"
+    org_path = SKILLS_DIR / f"podcasts-organized-{today}.md"
+
+    in_kb = already_in_file(kb_path, extractions)
+    kb_eps = [e for e in extractions if episode_url_of(e) not in in_kb]
+    if in_kb:
+        log(f"Knowledge base: {len(in_kb)} episode(s) already present, not re-appended")
+    if kb_eps:
+        merge_knowledge_base(format_knowledge_base_entries(kb_eps, deep_dives), kb_eps, deep_dives, today)
+    else:
+        ensure_knowledge_base_exists(today)
+
+    in_table = already_in_file(org_path, extractions)
+    table_eps = [e for e in extractions if episode_url_of(e) not in in_table]
+    if table_eps:
+        merge_organized_table(format_organized_table_entries(table_eps), table_eps, today)
+
+    merge_raw_json(raw_entries, today)
+
+
+# ---------------------------------------------------------------------------
+# Per-episode cache (checkpoint)
+# ---------------------------------------------------------------------------
+
+def cache_path(episode_url: str) -> Path:
+    return CACHE_DIR / f"{hashlib.sha1(episode_url.encode()).hexdigest()}.json"
+
+
+def load_cached(episode_url: str) -> dict:
+    """The saved {transcript, extraction, deep_dive} for an episode, or {}."""
+    path = cache_path(episode_url)
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except Exception as e:
+        warn(f"Unreadable cache file {path.name}, ignoring it: {e}")
+        return {}
+
+
+def save_cached(episode_url: str, **fields) -> None:
+    """Merge fields into an episode's cache file. A cache write failure is
+    logged, never fatal: the cache only saves time."""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        data = load_cached(episode_url)
+        data.update(fields, episode_url=episode_url)
+        cache_path(episode_url).write_text(json.dumps(data), encoding="utf-8")
+    except Exception as e:
+        warn(f"Could not write cache for {episode_url}: {e}")
+
+
+def prune_cache(max_age_days: int = CACHE_MAX_AGE_DAYS) -> None:
+    if not CACHE_DIR.exists():
+        return
+    cutoff = time.time() - max_age_days * 86400
+    removed = 0
+    for f in CACHE_DIR.glob("*.json"):
+        try:
+            if f.stat().st_mtime < cutoff:
+                f.unlink()
+                removed += 1
+        except Exception:
+            pass
+    if removed:
+        log(f"Cache: pruned {removed} file(s) older than {max_age_days} days")
 
 
 # ---------------------------------------------------------------------------
@@ -658,15 +809,24 @@ def main() -> None:
     extractions: list[dict] = []
     transcripts: dict[str, str] = {}  # episode_url -> transcript
 
+    prune_cache()
     for podcast, episode in all_episodes:
         try:
             log(f"Processing: {podcast['name']} — \"{episode['title']}\"")
+            cached = load_cached(episode["episode_url"])
+            if cached.get("transcript") and cached.get("extraction"):
+                log("  From cache (transcript + extraction saved by an earlier run)")
+                transcripts[episode["episode_url"]] = cached["transcript"]
+                extractions.append(cached["extraction"])
+                continue
 
             # Get transcript
-            transcript: str | None = None
-            has_speaker_labels = False
+            transcript: str | None = cached.get("transcript")
+            has_speaker_labels = bool(podcast.get("transcriptUrl"))
 
-            if podcast.get("textFeed"):
+            if transcript:
+                log("  Transcript from cache")
+            elif podcast.get("textFeed"):
                 # Text feed (Stratechery): the article body IS the transcript.
                 # Nothing to download or transcribe.
                 transcript = episode.get("body")
@@ -689,6 +849,7 @@ def main() -> None:
                 continue
 
             transcripts[episode["episode_url"]] = transcript
+            save_cached(episode["episode_url"], transcript=transcript)
 
             # L1 extraction via Gemini
             extraction = extract_intelligence(client, l1_prompt, podcast, episode, transcript, has_speaker_labels)
@@ -699,7 +860,9 @@ def main() -> None:
                 extraction["url"] = extraction.get("url") or episode["episode_url"]
                 extraction["duration_min"] = extraction.get("duration_min") or episode.get("duration_min")
                 extraction["date"] = extraction.get("date") or episode.get("date")
+                extraction["episode_title"] = extraction.get("episode_title") or episode.get("title")
                 extractions.append(extraction)
+                save_cached(episode["episode_url"], extraction=extraction)
                 log(f"  Signal: {extraction.get('signal_rating')} | Quotes: {len(extraction.get('notable_quotes') or [])}")
             else:
                 warn(f"  Extraction returned no result for {episode['title']}")
@@ -720,12 +883,18 @@ def main() -> None:
     for ep in high_episodes:
         ep_url = ep.get("episode_url") or ep.get("url", "")
         log(f"Deep dive: {ep['podcast_name']} — \"{ep.get('episode_title', '')}\"")
+        cached_dd = load_cached(ep_url).get("deep_dive")
+        if cached_dd:
+            deep_dives[ep_url] = cached_dd
+            log("  Deep dive from cache")
+            continue
         transcript = transcripts.get(ep_url)
         if not transcript:
             continue
         dd = deep_dive(client, l2_prompt, ep, transcript)
         if dd:
             deep_dives[ep_url] = dd
+            save_cached(ep_url, deep_dive=dd)
             log(f"  Segments: {len(dd.get('timestamped_segments') or [])}")
         time.sleep(GEMINI_DELAY_SEC)
 
@@ -756,17 +925,7 @@ def main() -> None:
             "extracted_at": datetime.now(timezone.utc).isoformat(),
         })
 
-    # Write output files (merge with existing if YouTube pipeline already ran)
-    entries_md = format_knowledge_base_entries(extractions, deep_dives)
-    table_rows = format_organized_table_entries(extractions)
-
-    merge_raw_json(raw_entries, today)
-    merge_knowledge_base(entries_md, extractions, deep_dives, today)
-    merge_organized_table(table_rows, extractions, today)
-
-    # Cleanup temp directory
-    if TMP_DIR.exists():
-        shutil.rmtree(TMP_DIR, ignore_errors=True)
+    write_outputs(extractions, deep_dives, raw_entries, today)
 
     # Summary
     log("")
@@ -785,3 +944,8 @@ if __name__ == "__main__":
         print(f"[rss-podcasts] Fatal error: {e}", file=sys.stderr)
         traceback.print_exc(file=sys.stderr)
         sys.exit(1)
+    finally:
+        # Downloaded MP3s are deleted per episode; this clears anything a
+        # crash left behind (it used to be removed only on success).
+        if TMP_DIR.exists():
+            shutil.rmtree(TMP_DIR, ignore_errors=True)
