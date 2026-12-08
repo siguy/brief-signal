@@ -432,6 +432,125 @@ test("checkLength is silent about sections that are absent", () => {
   assert.deepStrictEqual(r.hard, []);
 });
 
+// --- URL provenance ----------------------------------------------------------
+const {
+  checkUrlProvenance,
+  normalizeUrl,
+  loadWeekKbs,
+} = require("./lint-briefing.js");
+
+const KB_PODCASTS = {
+  name: "podcasts-knowledge-base-2026-11-29.md",
+  content: [
+    "## 20VC — \"Anj Midha\"",
+    "**Source:** [20VC (YouTube)](https://www.youtube.com/watch?v=mg4yo5HUMuQ)",
+    "## Stratechery — \"Amazon Earnings\"",
+    "**Source:** [Stratechery (RSS)](https://stratechery.com/2026/amazon-earnings/?access_token=SECRET.TOKEN)",
+    "## Invest Like the Best 502 — \"Scott Wu\"",
+    "**Source:** [Invest Like the Best (RSS)]()",
+  ].join("\n"),
+};
+const KB_BOOKMARKS = {
+  name: "bookmarks-knowledge-base-2026-11-29.md",
+  content: "**[@OfficialLoganK](https://x.com/OfficialLoganK/status/2124938672399384681)** Gemini thing",
+};
+const WEEK = [KB_PODCASTS, KB_BOOKMARKS];
+
+test("normalizeUrl strips Stratechery access_token and YouTube &t=, keeps v=", () => {
+  assert.strictEqual(
+    normalizeUrl("https://stratechery.com/2026/amazon-earnings/?access_token=abc"),
+    normalizeUrl("https://stratechery.com/2026/amazon-earnings/")
+  );
+  assert.strictEqual(
+    normalizeUrl("https://www.youtube.com/watch?v=mg4yo5HUMuQ&t=2164s"),
+    "youtube.com/watch?v=mg4yo5HUMuQ"
+  );
+  assert.strictEqual(normalizeUrl("https://youtu.be/mg4yo5HUMuQ?t=5"), "youtube.com/watch?v=mg4yo5HUMuQ");
+  assert.notStrictEqual(
+    normalizeUrl("https://www.youtube.com/watch?v=mg4yo5HUMuQ"),
+    normalizeUrl("https://www.youtube.com/watch?v=Bh17p93s8O4")
+  );
+});
+
+test("normalizeUrl treats twitter.com/x.com and handle case as the same tweet", () => {
+  assert.strictEqual(
+    normalizeUrl("https://twitter.com/officiallogank/status/2124938672399384681"),
+    normalizeUrl("https://x.com/OfficialLoganK/status/2124938672399384681")
+  );
+});
+
+test("checkUrlProvenance passes URLs that are in the week's KBs (after normalizing)", () => {
+  const md =
+    "---\ntitle: x\n---\n\n" +
+    "Midha said so ([20VC, 36:04](https://www.youtube.com/watch?v=mg4yo5HUMuQ&t=2164s)). " +
+    "Ben agrees ([Stratechery](https://stratechery.com/2026/amazon-earnings/)). " +
+    "Logan posted ([@OfficialLoganK](https://x.com/OfficialLoganK/status/2124938672399384681)).";
+  const r = checkUrlProvenance(md, WEEK);
+  assert.deepStrictEqual(r.hard, []);
+  assert.deepStrictEqual(r.warn, []);
+});
+
+test("checkUrlProvenance hard-fails the Edition #41 invented Colossus link", () => {
+  const md =
+    "Scott Wu on cyber ([Invest Like the Best, EP.502](https://www.joincolossus.com/episodes/invest-like-the-best-scott-wu)).";
+  const r = checkUrlProvenance(md, WEEK);
+  assert.strictEqual(r.hard.length, 1, r.hard.join("|"));
+  assert.ok(r.hard[0].includes("joincolossus.com/episodes/invest-like-the-best-scott-wu"), r.hard[0]);
+});
+
+test("checkUrlProvenance catches bare (unlinked) URLs and reports each URL once", () => {
+  const md = "See https://example.com/made-up and again https://example.com/made-up.";
+  const r = checkUrlProvenance(md, WEEK);
+  assert.strictEqual(r.hard.length, 1, r.hard.join("|"));
+});
+
+test("checkUrlProvenance: a fabricated YouTube id is not rescued by the &t= strip", () => {
+  const md = "[clip](https://www.youtube.com/watch?v=AAAAAAAAAAA&t=10s)";
+  assert.strictEqual(checkUrlProvenance(md, WEEK).hard.length, 1);
+});
+
+test("checkUrlProvenance ignores relative image paths and frontmatter", () => {
+  const md = "---\nimage: https://example.com/og.jpg\n---\n\n![x](images/2026-11-30/story-1.jpg)\n";
+  assert.deepStrictEqual(checkUrlProvenance(md, WEEK).hard, []);
+});
+
+test("checkUrlProvenance warns (never silently passes) when no KBs were found", () => {
+  const r = checkUrlProvenance("[x](https://example.com/a)", []);
+  assert.deepStrictEqual(r.hard, []);
+  assert.ok(/NOT checked/.test(r.warn[0]), r.warn.join("|"));
+});
+
+test("lint() runs provenance only when KBs are passed", () => {
+  const md = CLEAN + "\nExtra ([made up](https://example.com/invented)).\n";
+  assert.ok(!lint(md).hard.some((h) => h.startsWith("[url-provenance]")));
+  assert.ok(lint(md, { kbs: WEEK }).hard.some((h) => h.startsWith("[url-provenance]")));
+});
+
+test("loadWeekKbs picks every KB kind in the week window, including split podcast dates", () => {
+  const os = require("os");
+  const fs = require("fs");
+  const path = require("path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lint-kbs-"));
+  const names = [
+    "bookmarks-knowledge-base-2026-11-29.md", // in
+    "podcasts-knowledge-base-2026-11-29.md", // in (local date)
+    "podcasts-knowledge-base-2026-11-30.md", // in (UTC date)
+    "labnews-knowledge-base-2026-11-23.md", // in (7 days back)
+    "playlist-knowledge-base-2026-11-22.md", // out (8 days back = last week)
+    "podcasts-knowledge-base-2026-12-07.md", // out (next week)
+    "bookmarks-raw-2026-11-29.md", // out (not a KB)
+  ];
+  for (const n of names) fs.writeFileSync(path.join(dir, n), "x");
+  const got = loadWeekKbs("2026-11-30", dir).map((k) => k.name);
+  assert.deepStrictEqual(got, [
+    "bookmarks-knowledge-base-2026-11-29.md",
+    "labnews-knowledge-base-2026-11-23.md",
+    "podcasts-knowledge-base-2026-11-29.md",
+    "podcasts-knowledge-base-2026-11-30.md",
+  ]);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 if (failed > 0) {
   console.error(`\n${failed} test(s) FAILED, ${passed} passed.`);
 } else {

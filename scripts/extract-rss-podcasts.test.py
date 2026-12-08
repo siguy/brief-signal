@@ -222,6 +222,60 @@ class WarmCacheRerun(unittest.TestCase):
         self.assertIn('"Episode 1"', kb)  # title backfilled from RSS metadata
 
 
+class EpisodeLinkTests(unittest.TestCase):
+    """2026-11-30: an RSS item with no <link> was recorded with episode_url "",
+    the KB wrote "[Invest Like the Best (RSS)]()", and the briefing draft
+    invented a URL to fill the empty link."""
+
+    # A real RSS document, so the tests see feedparser's actual entry shape.
+    FEED = """<?xml version="1.0"?>
+<rss version="2.0"><channel><title>T</title><link>https://colossus.com/</link>
+<item><title>EP.501 has a link</title>
+  <link>https://colossus.com/episode/restoring-the-american-dream/</link>
+  <guid isPermaLink="false">45532d30</guid>
+  <enclosure url="https://traffic.megaphone.fm/CLS6783435309.mp3" type="audio/mpeg" length="0"/></item>
+<item><title>EP.502 enclosure only</title>
+  <guid isPermaLink="false">9a5d37c6</guid>
+  <enclosure url="https://traffic.megaphone.fm/CLS5759445410.mp3" type="audio/mpeg" length="0"/></item>
+<item><title>Permalink guid</title>
+  <guid isPermaLink="true">https://example.com/ep/7</guid></item>
+<item><title>Nothing at all</title><guid isPermaLink="false">abc</guid></item>
+</channel></rss>"""
+
+    LINKLESS = {
+        "podcast_name": "Invest Like the Best",
+        "episode_title": "Scott Wu",
+        "episode_number": "502",
+        "date": "2026-11-24",
+        "signal_rating": "HIGH",
+        "episode_url": "",
+        "url": "",
+    }
+
+    def test_get_episode_url_fallback_order(self):
+        import feedparser
+        e501, e502, eguid, enone = feedparser.parse(self.FEED).entries
+        self.assertEqual(rss.get_episode_url(e501), "https://colossus.com/episode/restoring-the-american-dream/")
+        self.assertEqual(rss.get_episode_url(e502), "https://traffic.megaphone.fm/CLS5759445410.mp3")
+        self.assertEqual(rss.get_episode_url(eguid), "https://example.com/ep/7")
+        self.assertEqual(rss.get_episode_url(enone), "", "a non-permalink guid is never a URL")
+
+    def test_source_link(self):
+        self.assertEqual(rss.source_link("ILTB (RSS)", "https://a.b/c"), "[ILTB (RSS)](https://a.b/c)")
+        self.assertEqual(rss.source_link("ILTB (RSS)", ""), "ILTB (RSS) (no episode link in feed)")
+
+    def test_kb_and_table_never_write_empty_link(self):
+        kb = rss.format_knowledge_base_entries([self.LINKLESS], {})
+        self.assertNotIn("]()", kb)
+        self.assertIn("**Source:** Invest Like the Best (RSS) (no episode link in feed)", kb)
+        self.assertNotIn("]()", rss.format_organized_table_entries([self.LINKLESS]))
+
+    def test_kb_keeps_a_real_link(self):
+        ep = {**self.LINKLESS, "episode_url": "https://colossus.com/episode/x/"}
+        kb = rss.format_knowledge_base_entries([ep], {})
+        self.assertIn("**Source:** [Invest Like the Best (RSS)](https://colossus.com/episode/x/)", kb)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)
