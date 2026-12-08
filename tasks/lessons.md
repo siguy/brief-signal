@@ -512,3 +512,15 @@ unchecked assertions.
 - **Mistake:** Stage 4b linked Scott Wu / Invest Like the Best EP.502 to a URL that exists in no KB. The RSS item had no `<link>`, the KB wrote an empty `()`, and the model filled the blank. Lint checked URL shape, the repair guard checked only URLs the repair added — so "is this URL from our sources at all?" was asked by nobody.
 - **Rule:** Every URL in a briefing must trace to the week's KBs; `lint-briefing.js` `[url-provenance]` hard-fails anything else. A KB must never emit an empty link — an empty slot is an invitation to invent. When a source has no URL, write that in plain text.
 - **Also:** When adding a guard, back-test it on real past editions before trusting it. This one flagged 5 already-published links that trace to no KB (#10-12, #11-02; not yet checked whether they resolve).
+
+## 2026-12-07 — Edition #42 feedback: decode, don't collage
+- **Mistake:** Story 3 was a chain of quotes (Friedman, Babuschkin, Socher, Katz, Dell, Sacks) with no stated argument; Sacks's FLOP-threshold point had nothing to do with the thesis.
+- **Rule:** Every Big Picture story opens with a one- or two-sentence **"The read:"**: what is happening and what it changes for a seller, written as a smart buyer who tracks the market would say it. Every quote after that must serve the read. If a quote needs its own paragraph to make sense, it belongs in another story or is cut.
+- **Mistake:** Story 2 named "Nitro Zero Operator Access" and quoted "No other cloud provider has this capability" without saying what it is.
+- **Rule:** Any competitor claim gets one plain sentence on what it does (an analogy is fine) and one sentence on where Google matches it or doesn't, checked against first-party docs. A product name the reader can't picture is not information.
+- **Mistake:** The Quick Hit said "Google out-spent Anthropic on OpenRouter." The post said *users spent more on Google's models* than on Anthropic's, on one day.
+- **Rule:** When a headline compresses a stat, keep the subject (who spent), the object (on what) and the time window (one day). Read the source sentence again before shortening it.
+- **Mistake:** Our Play said "Ask for the AWS bundle quote." AWS sells no single bundle: Ergo is open weights, Bedrock is per token, Trainium is per hour, AI Factories is a separate on-prem deal.
+- **Rule:** Never invent a commercial mechanism (a quote, bundle, SKU or contract) a rival doesn't publish. Name the real pieces the founder would buy.
+- **Mistake:** Execution plays were packed into one sentence with steps missing ("Start with one block... move to a commitment...").
+- **Rule:** A multi-step play is a numbered list: why the step comes first, what the product does in plain words, any gate (allowlist, account team), the price signal. Concise, but no skipped steps.
