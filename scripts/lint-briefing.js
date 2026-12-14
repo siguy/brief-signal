@@ -114,6 +114,105 @@ function checkUrls(md) {
   return { hard, warn: [] };
 }
 
+// --- URL provenance ---------------------------------------------------------
+// Every http(s) URL in the briefing must come from one of the week's KBs. The
+// draft model has no way to look a URL up, so a URL that is in no KB was made
+// up. Edition #41's draft linked Scott Wu's Invest Like the Best episode to
+// joincolossus.com/episodes/invest-like-the-best-scott-wu: the RSS item had no
+// <link>, the KB wrote an empty "()", and Stage 4b filled the gap with a
+// plausible guess. checkUrls() only checks a URL's SHAPE, and the repair pass's
+// guard only blocks URLs the REPAIR adds, so nothing caught it.
+
+const KB_PREFIXES = [
+  "bookmarks-knowledge-base-",
+  "playlist-knowledge-base-",
+  "podcasts-knowledge-base-",
+  "labnews-knowledge-base-",
+];
+const SKILLS_DIR = path.join(process.env.HOME || "", "skills");
+// KBs are written the Sunday before the Monday edition, but manual reruns land a
+// day or two later and the YouTube podcast stage names its file by UTC date.
+const KB_DAYS_BEFORE = 7;
+const KB_DAYS_AFTER = 3;
+
+// Stops at whitespace and at the characters that close a markdown link, an
+// HTML attribute or a code span.
+const HTTP_URL_RE = /https?:\/\/[^\s)<>\]"'`]+/g;
+
+// Reduce a URL to the part that identifies the page. Query strings and
+// fragments go (Stratechery's per-subscriber ?access_token=, YouTube's &t=
+// timestamps), except YouTube's v= — on /watch it IS the page.
+function normalizeUrl(raw) {
+  const trimmed = raw.replace(/[.,;:!?*_]+$/, "");
+  let u;
+  try {
+    u = new URL(trimmed);
+  } catch (_) {
+    return trimmed;
+  }
+  let host = u.hostname.toLowerCase().replace(/^(www|mobile|m)\./, "");
+  if (host === "twitter.com") host = "x.com";
+  let p = u.pathname.replace(/\/+$/, "");
+  if (host === "youtu.be") return `youtube.com/watch?v=${p.slice(1)}`;
+  if (host === "youtube.com" && p === "/watch") return `youtube.com/watch?v=${u.searchParams.get("v")}`;
+  // X handles are case-insensitive; the same tweet is cited as @Foo and @foo.
+  if (host === "x.com") p = p.toLowerCase();
+  return host + p;
+}
+
+function urlsIn(text) {
+  return text.match(HTTP_URL_RE) || [];
+}
+
+function stripFrontmatter(md) {
+  return md.replace(/^---\n[\s\S]*?\n---\n/, "");
+}
+
+// The week's KBs: every KB file whose filename date falls in the window around
+// the briefing date. A union, not "newest per kind", so a podcast week split
+// across two dated files (UTC vs local date — see lessons.md) counts in full.
+function loadWeekKbs(date, dir = SKILLS_DIR) {
+  if (!date || !fs.existsSync(dir)) return [];
+  const day = 24 * 60 * 60 * 1000;
+  const target = Date.parse(`${date}T00:00:00Z`);
+  return fs
+    .readdirSync(dir)
+    .filter((f) => KB_PREFIXES.some((p) => f.startsWith(p)) && /-\d{4}-\d{2}-\d{2}\.md$/.test(f))
+    .filter((f) => {
+      const diff = (target - Date.parse(`${f.slice(-13, -3)}T00:00:00Z`)) / day;
+      return diff <= KB_DAYS_BEFORE && diff >= -KB_DAYS_AFTER;
+    })
+    .sort()
+    .map((name) => ({ name, content: fs.readFileSync(path.join(dir, name), "utf-8") }));
+}
+
+// kbs: [{ name, content }]. An empty list means the KBs could not be found
+// (e.g. re-linting an old edition whose KBs are gone) — that WARNS rather than
+// hard-failing every link, but it never passes silently.
+function checkUrlProvenance(md, kbs) {
+  const hard = [];
+  const warn = [];
+  if (!kbs.length) {
+    warn.push("No KB files found for this week — URL provenance NOT checked");
+    return { hard, warn };
+  }
+  const known = new Set();
+  for (const kb of kbs) for (const u of urlsIn(kb.content)) known.add(normalizeUrl(u));
+  const seen = new Set();
+  for (const u of urlsIn(stripFrontmatter(md))) {
+    const n = normalizeUrl(u);
+    if (seen.has(n)) continue;
+    seen.add(n);
+    if (!known.has(n)) {
+      hard.push(
+        `URL not found in any of this week's KBs (${kbs.length} files) — likely invented. ` +
+          `Remove the link and keep its text, or cite a KB URL already in the draft: ${u}`
+      );
+    }
+  }
+  return { hard, warn };
+}
+
 // A link closed with "]" instead of ")" renders as literal text, so the citation
 // silently stops being a link. Gemini does this repeatedly — once in Edition
 // #25's first draft, five more times in its redraft — and every other check
@@ -535,7 +634,10 @@ function checkLength(md) {
 // --- main ------------------------------------------------------------------
 
 
-function lint(md) {
+// opts.kbs — the week's KB files (see loadWeekKbs). When omitted the URL
+// provenance check is skipped, which is what the unit tests for the other
+// checks want; every pipeline caller (main, repair-briefing.js) passes it.
+function lint(md, opts = {}) {
   const checks = [
     ["urls", checkUrls],
     ["link-syntax", checkLinkSyntax],
@@ -548,6 +650,7 @@ function lint(md) {
     ["cross-edition-lead", checkCrossEditionLead],
     ["length", checkLength],
   ];
+  if (opts.kbs) checks.push(["url-provenance", (m) => checkUrlProvenance(m, opts.kbs)]);
   const hard = [];
   const warn = [];
   for (const [name, fn] of checks) {
@@ -575,7 +678,10 @@ function main() {
     process.exit(1);
   }
   log(`Linting ${path.basename(file)}...`);
-  const { hard, warn } = lint(fs.readFileSync(file, "utf-8"));
+  const md = fs.readFileSync(file, "utf-8");
+  const kbs = loadWeekKbs(briefingDate(md, file));
+  log(`URL provenance: ${kbs.length} KB file(s) — ${kbs.map((k) => k.name).join(", ") || "none"}`);
+  const { hard, warn } = lint(md, { kbs });
   warn.forEach((w) => log(`  WARN  ${w}`));
   hard.forEach((h) => log(`  HARD  ${h}`));
   if (hard.length) {
@@ -597,6 +703,9 @@ module.exports = {
   leadTerms,
   leadOverlap,
   checkUrls,
+  checkUrlProvenance,
+  normalizeUrl,
+  loadWeekKbs,
   checkLinkSyntax,
   checkTldrHooks,
   checkAngleBlocks,

@@ -29,7 +29,7 @@
 const fs = require("fs");
 const path = require("path");
 const { GoogleGenAI } = require("@google/genai");
-const { lint } = require("./lint-briefing.js");
+const { lint, loadWeekKbs } = require("./lint-briefing.js");
 
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
 const LOGS_DIR = path.join(__dirname, "logs");
@@ -64,7 +64,9 @@ function stripOuterFence(text) {
 function collectFailures(date, briefingMd) {
   const failures = [];
   // Linter only — see the header for why the critique is deliberately ignored.
-  for (const h of lint(briefingMd).hard) {
+  // Pass the week's KBs so an untraced (invented) URL reaches the repair, whose
+  // only allowed fix is to unlink it — the guard below rejects any new URL.
+  for (const h of lint(briefingMd, { kbs: loadWeekKbs(date) }).hard) {
     // Image-file failures are fixed on disk (re-fetch or replace the file),
     // never by editing the markdown — feeding them to the LLM invites it to
     // "fix" the failure by deleting the image reference. Surface them in the

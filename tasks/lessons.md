@@ -508,6 +508,11 @@ unchecked assertions.
 - **Rule:** A briefing PR is not done until lint has 0 HARD, critique passes (house-style false positives overruled and noted), the source-fidelity pass is done (podcast claims vs speaker quotes, bookmark cites vs post text, product claims vs playbook) and Simon has been emailed the PR + review page. The scheduled task prompt now encodes this (STEPS 3-5).
 - **Also:** The critique is non-deterministic and finds new things each run. Loop it (up to 5 rounds) instead of trusting one pass.
 
+## 2026-11-30 — Edition #41 draft shipped an invented Colossus link
+- **Mistake:** Stage 4b linked Scott Wu / Invest Like the Best EP.502 to a URL that exists in no KB. The RSS item had no `<link>`, the KB wrote an empty `()`, and the model filled the blank. Lint checked URL shape, the repair guard checked only URLs the repair added — so "is this URL from our sources at all?" was asked by nobody.
+- **Rule:** Every URL in a briefing must trace to the week's KBs; `lint-briefing.js` `[url-provenance]` hard-fails anything else. A KB must never emit an empty link — an empty slot is an invitation to invent. When a source has no URL, write that in plain text.
+- **Also:** When adding a guard, back-test it on real past editions before trusting it. This one flagged 5 already-published links that trace to no KB (#10-12, #11-02; not yet checked whether they resolve).
+
 ## 2026-12-07 — Edition #42 feedback: decode, don't collage
 - **Mistake:** Story 3 was a chain of quotes (Friedman, Babuschkin, Socher, Katz, Dell, Sacks) with no stated argument; Sacks's FLOP-threshold point had nothing to do with the thesis.
 - **Rule:** Every Big Picture story opens with a one- or two-sentence **"The read:"**: what is happening and what it changes for a seller, written as a smart buyer who tracks the market would say it. Every quote after that must serve the read. If a quote needs its own paragraph to make sense, it belongs in another story or is cut.
