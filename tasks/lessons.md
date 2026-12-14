@@ -534,3 +534,10 @@ unchecked assertions.
 - **Mistake:** #226 added a Python test importing `feedparser`. It passed on Simon's Mac, so I merged it; the GitHub Pages runner has no Python packages, `npm test` failed there, and the next deploy (the Edition 42 audio) never built. Earlier the same day #224's deploy had also failed (a GitHub-side glitch) and I reported "merged" without checking.
 - **Rule:** "Merged" is not "live." After every merge to main, watch the Deploy to GitHub Pages run to success and fetch the live page before reporting done.
 - **Rule:** A new Python test must pass under `python3 -S <test>` (standard library only; the runner installs only npm packages). Hiding just the imports you know about is not enough: #229 hid feedparser/requests and missed a lazy `from google import genai` inside main(). Stub them in the test or import them lazily in the script, as `fetch-bookmarks.test.py` does for twikit.
+
+## 2026-12-14 — Edition 43: "copy Uber" angle, off-topic aside, capacity-shaped read
+- **Mistake:** The Uber angle implied founders should build Vibe themselves; a Lovable DRAM paragraph sat inside a permissions story; the neocloud read ("a capacity contract is a credit decision") left reps with nothing to say and quietly implied Google could be the fallback for GPU capacity. Simon: "they dont have the scale"; "Google doesnt really have much capacity to sell."
+- **Rule:** When a story features a big company's in-house platform, the angle names the scale gap and maps each of its controls to the managed GCP piece (from the playbook), with the limits stated. Never "copy this blueprint."
+- **Rule:** Every story's read must say what it means for startups AND for GCP. On compute or capacity stories the GCP answer is never capacity: it's moving token-shaped work onto model serving (Agent Platform + PT) and keeping raw-GPU terms short and portable.
+- **Rule:** Cut a paragraph that changes the subject of its story, even if it is the only place a HIGH episode lands; move it to a Quick Hit or drop it.
+- **Also (2026-12-13):** after the Claude CLI login expired, Simon wanted a re-login and a real launchd rerun, not a hand-assembled edition.
