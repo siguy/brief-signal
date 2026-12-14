@@ -53,7 +53,7 @@
   {
     "name": "Gradient Dissent",
     "source": "youtube",
-    "channelHandle": "@CoreWeaveYT",
+    "channelHandle": "@CoreWeave",
     "category": "AI/Builder",
     "enabled": true,
     "note": "Lukas Biewald's show now publishes on CoreWeave's channel after the W&B acquisition; @WeightsBiases has 404'd since at least 2026-10-25. CoreWeave channel is mixed (product clips, event cuts) — the 20-min filter and L1 rating do the sorting."
@@ -215,7 +215,7 @@
   {
     "name": "The MAD Podcast (Matt Turck)",
     "source": "youtube",
-    "channelHandle": "@DataDrivenNYC",
+    "channelHandle": "@MattTurckPod",
     "category": "AI/Data Infrastructure",
     "enabled": true,
     "note": "Matt Turck (FirstMark), author of the annual MAD Landscape. Deep on vector DBs, eval tools, agentic frameworks, observability — directly relevant to GCP workload-mix conversations. Weekly, ~70 min."
