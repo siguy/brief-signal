@@ -191,6 +191,33 @@ def test_walk_finds_content_state_at_any_depth():
         {"x": [{"content_state": {"blocks": [{"text": "in-list"}]}}]})), "in-list")
 
 
+def test_transaction_id_falls_back_to_random_when_key_derivation_fails():
+    """2026-12-13: X dropped the `ondemand.s` file from its page, so deriving
+    the transaction-ID key raised and the whole bookmarks stage died. The
+    patch must catch that and hand out random IDs instead. Skipped where
+    twikit is not installed (CI)."""
+    try:
+        import twikit  # noqa: F401
+    except ImportError:
+        print("  skip transaction-ID fallback (twikit not installed)")
+        return
+    import asyncio
+    tx = fb._patch_twikit()
+
+    class BrokenSession:
+        async def request(self, *a, **k):
+            raise RuntimeError("no ondemand.s on the page")
+
+    ct = tx.ClientTransaction()
+    asyncio.run(ct.init(BrokenSession(), {}))
+    check("fallback flag set after failed init", ct._random_tx_fallback, True)
+    check("init marked done so twikit won't retry it", bool(ct.home_page_response), True)
+    a = ct.generate_transaction_id("GET", "/i/api/graphql/x/Bookmarks")
+    b = ct.generate_transaction_id("GET", "/i/api/graphql/x/Bookmarks")
+    check("random ID is a non-empty string", isinstance(a, str) and len(a) > 40, True)
+    check("random IDs differ per request", a != b, True)
+
+
 print("fetch-bookmarks tests")
 test_load_existing_keys_reads_every_file_shape()
 test_should_stop_early()
@@ -200,6 +227,7 @@ test_x_article_urls_are_not_self_links()
 test_extract_external_links_keeps_articles_and_drops_self_links()
 test_blocks_to_text_joins_only_real_text()
 test_walk_finds_content_state_at_any_depth()
+test_transaction_id_falls_back_to_random_when_key_derivation_fails()
 
 if failures:
     print(f"\n{len(failures)} failure(s): {', '.join(failures)}")
