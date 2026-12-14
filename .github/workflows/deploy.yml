@@ -3,6 +3,9 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+  # Manual re-deploy (Actions tab → Run workflow). Never emails subscribers:
+  # the notify job below runs only on push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,12 +16,18 @@ concurrency:
   group: pages
   cancel-in-progress: false
 
+# Build and deploy are separate jobs, as in GitHub's own Pages template.
+# With both in one job, deploy-pages asked for the artifact milliseconds after
+# upload-pages-artifact wrote it, and on 2026-12-14 the listing lagged twice:
+# "No artifacts named github-pages were found", then on re-run "Multiple
+# artifacts ... found" once the first upload became visible. A job boundary
+# gives the upload time to register, and a re-run of the deploy job alone
+# reuses the one artifact.
 jobs:
-  build-and-deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      new_audio: ${{ steps.check-audio.outputs.new_audio }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,9 +54,6 @@ jobs:
         with:
           path: dist
 
-      - id: deployment
-        uses: actions/deploy-pages@v4
-
       - name: Check for new audio
         id: check-audio
         run: |
@@ -55,8 +61,31 @@ jobs:
             echo "new_audio=true" >> "$GITHUB_OUTPUT"
           fi
 
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # Runs only after a successful deploy, so subscribers are never emailed
+  # about audio that isn't live yet; push-only, so a manual re-deploy of an
+  # audio commit can't send the email twice.
+  notify:
+    needs: [build, deploy]
+    if: github.event_name == 'push' && needs.build.outputs.new_audio == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Notify subscribers via Buttondown
-        if: steps.check-audio.outputs.new_audio == 'true'
         run: node scripts/send-email.js
         env:
           BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}
