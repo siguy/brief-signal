@@ -12,10 +12,12 @@ Usage:
 """
 
 import asyncio
+import base64
 import glob
 import json
 import os
 import re
+import secrets
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +72,35 @@ def _patch_twikit():
         return key_byte_indices[0], key_byte_indices[1:]
 
     _tx_mod.ClientTransaction.get_indices = _patched_get_indices
+
+    # Fallback for when the transaction-ID key cannot be derived at all.
+    # On 2026-12-13 X moved its web bundle to abs.twimg.com/x-web/ and the
+    # page no longer names an `ondemand.s` file, so get_indices() raised
+    # ('NoneType' object has no attribute 'group') and every fetch died
+    # before the first page. X still accepted bookmark requests carrying a
+    # random transaction ID, so instead of failing the whole stage we log a
+    # warning and send random IDs. If X ever starts enforcing the header,
+    # requests will fail loudly with an HTTP error, not silently.
+    _original_init = _tx_mod.ClientTransaction.init
+    _original_generate = _tx_mod.ClientTransaction.generate_transaction_id
+
+    async def _init_with_fallback(self, session, headers):
+        try:
+            await _original_init(self, session, headers)
+            self._random_tx_fallback = False
+        except Exception as exc:  # noqa: BLE001 — any derivation failure
+            log(f"WARN: Could not derive X transaction-ID key ({exc}); "
+                "falling back to random transaction IDs.")
+            self._random_tx_fallback = True
+            self.home_page_response = True  # mark initialised; skip re-init
+
+    def _generate_with_fallback(self, method, path, *args, **kwargs):
+        if getattr(self, '_random_tx_fallback', False):
+            return base64.b64encode(secrets.token_bytes(70)).decode().rstrip('=')
+        return _original_generate(self, method, path, *args, **kwargs)
+
+    _tx_mod.ClientTransaction.init = _init_with_fallback
+    _tx_mod.ClientTransaction.generate_transaction_id = _generate_with_fallback
     return _tx_mod
 
 
