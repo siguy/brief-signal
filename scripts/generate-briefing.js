@@ -11,7 +11,7 @@
 
 const { GoogleGenAI } = require("@google/genai");
 const { TEXT_MODEL } = require("./models.js");
-const { readProductList } = require("./sources.js");
+const { readProductList, readBannedProducts } = require("./sources.js");
 const fs = require("fs");
 const path = require("path");
 // One list of KB kinds, shared with the digest. Previously the prefixes were
@@ -206,12 +206,17 @@ function readGcpPlaybook() {
 // could not otherwise know about.
 function factRules() {
   const extra = readProductList();
+  const banned = readBannedProducts();
   return (
     `\n\n## Product naming (checked by the linter)\n\n` +
     `Name a Google product ONLY if it appears in the GCP Playbook above, in this week's knowledge base, ` +
-    `or in this list. Never coin or extend a product name ("Cloud Run Sandboxes" does not exist). ` +
+    `or in this list. Never coin or extend a product name. ` +
     `If no real product fits, describe the capability in plain words instead.` +
     (extra.length ? `\n\n${extra.map((p) => `- ${p.name}${p.url ? ` — ${p.url}` : ""}`).join("\n")}` : "") +
+    (banned.length
+      ? `\n\nThese names were invented in past drafts and DO NOT EXIST — never write them:\n` +
+        banned.map((b) => `- ${b.name}${b.useInstead ? ` (use instead: ${b.useInstead})` : ""}`).join("\n")
+      : "") +
     `\n\n## Sourcing numbers and quotes (checked by the linter)\n\n` +
     `Every number and every quoted phrase must come from what a source SAID: a podcast quote line ` +
     `('- "…" — Speaker (hh:mm)' or 'Speaker: "…" (hh:mm)'), a bookmark's post or article text, or a lab-news item. ` +

@@ -308,6 +308,68 @@ test("a link label never glues onto the product name before it", () => {
   assert.deepStrictEqual(hits, []);
 });
 
+// --- banned inventions and Gemini tiers (2026-12-21) ----------------------------------
+//
+// "Cloud Run Sandboxes" was invented in #38, #43, #44 and the 2026-12-21 draft
+// (fixture: scripts/fixtures/2026-12-21-draft.md, from commit 4db9a5d).
+
+const { readBannedProducts, readModelTiers } = require("./sources.js");
+const { guardViolation } = require("./repair-briefing.js");
+const DRAFT_1221 = require("fs").readFileSync(require("path").join(__dirname, "fixtures", "2026-12-21-draft.md"), "utf-8");
+
+// Real config files, so the test also proves they parse and hold the right entries.
+const BANNED = readBannedProducts();
+const TIERS = readModelTiers();
+
+function sourcesWith({ kbText = "", banned = BANNED, modelTiers = TIERS } = {}) {
+  return buildIndex({ date: "2026-12-21", files: [], entries: [], kbText, playbook: PLAYBOOK, products: [], banned, modelTiers, problems: [] });
+}
+
+test("config: banned-products.txt bans Cloud Run Sandboxes with a replacement; models.json lists tiers", () => {
+  const b = BANNED.find((x) => x.name === "Cloud Run Sandboxes");
+  assert.ok(b, "Cloud Run Sandboxes missing from config/banned-products.txt");
+  assert.match(b.useInstead, /Agent Runtime/);
+  assert.match(b.useInstead, /Agent Gateway/);
+  for (const t of ["Hydrogen", "Neon", "Carbon", "Argon"]) assert.ok(TIERS.includes(t), `${t} missing from geminiTiers`);
+});
+
+test("2026-12-21 draft: Cloud Run Sandboxes hard-fails in the angle block AND Our Play, naming the replacement", () => {
+  const hits = checkProducts(DRAFT_1221, sourcesWith()).filter((h) => /cloud run sandbox/i.test(h.claim));
+  assert.strictEqual(hits.length, 2, hits.map((h) => h.section).join(" | "));
+  assert.ok(hits.every((h) => h.banned && h.check === "products"));
+  assert.ok(hits.some((h) => /— angle/.test(h.section)), "angle block not flagged");
+  assert.ok(hits.some((h) => h.section === "Our Play"), "Our Play not flagged");
+  assert.ok(hits.every((h) => /Use instead: Agent Runtime .* Agent Gateway/.test(h.message)));
+});
+
+test("2026-12-21 draft: still flagged when this week's KB happens to contain the phrase", () => {
+  const hits = checkProducts(DRAFT_1221, sourcesWith({ kbText: "Someone on X claims Cloud Run Sandboxes exist." }));
+  assert.strictEqual(hits.filter((h) => h.banned).length, 2);
+  // ...whereas without the ban list, the corpus would have let it through.
+  const unbanned = checkProducts(DRAFT_1221, sourcesWith({ kbText: "Someone on X claims Cloud Run Sandboxes exist.", banned: [] }));
+  assert.ok(!unbanned.some((h) => /cloud run sandbox/i.test(h.claim)));
+});
+
+test("a banned name is caught in any case and number, and reported once (not again as unknown)", () => {
+  const hits = checkProducts(draft({ story: "Deploy into a cloud run sandbox today." }), sourcesWith());
+  assert.deepStrictEqual(hits.map((h) => [h.claim, !!h.banned]), [["cloud run sandbox", true]]);
+  const caps = checkProducts(draft({ story: "Use Cloud Run Sandboxes now." }), sourcesWith());
+  assert.strictEqual(caps.length, 1);
+});
+
+test("Gemini tiers from models.json pass with no source naming them; an unlisted Gemini name still fails", () => {
+  const md = draft({ story: "Route to Gemini 4 Neon. Gemini Carbon plans. Gemini 4.5 Hydrogen runs. Use Gemini Quasar Pro." });
+  assert.deepStrictEqual(checkProducts(md, sourcesWith()).map((h) => h.claim), ["Gemini Quasar Pro"]);
+  // Without the tier list the same tiers are unknown.
+  assert.strictEqual(checkProducts(md, sourcesWith({ modelTiers: [] })).length, 4);
+});
+
+test("repair guard rejects a rewrite that introduces a banned name", () => {
+  const why = guardViolation("Deploy the harness on Agent Runtime.", "Deploy the harness on Cloud Run Sandboxes.", { sources: sourcesWith({ kbText: "cloud run sandboxes" }) });
+  assert.match(why || "", /banned product/);
+  assert.strictEqual(guardViolation("Use Cloud Run Sandboxes.", "Use Agent Runtime.", { sources: sourcesWith() }), null);
+});
+
 // --- rules moved from the critique ------------------------------------------------------
 
 test("a figure in two places is flagged; TLDR and Seller's Edge re-use are exempt", () => {

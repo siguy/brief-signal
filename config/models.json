@@ -1,3 +1,5 @@
 {
-  "text": "gemini-3.8-flash"
+  "text": "gemini-3.8-flash",
+  "geminiTiers": ["Hydrogen", "Neon", "Carbon", "Argon"],
+  "_geminiTiersNote": "Gemini model tier names the product check (scripts/claims.js) always accepts as 'Gemini <tier>' or 'Gemini 4 <tier>', even in a week whose sources never mention them. Add a tier only after seeing it on a first-party Google page. Tiers not listed still pass whenever the week's KBs name them."
 }

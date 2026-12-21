@@ -64,6 +64,7 @@ const {
   productCandidates,
   productKnown,
   productCorpus,
+  bannedPattern,
 } = require("./claims.js");
 
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
@@ -147,9 +148,11 @@ function guardViolation(before, after, { evidence = "", allowedUrls = [], source
   const corpus = productCorpus(sources);
   const beforeNames = new Set(productCandidates(before).map((w) => w.join(" ")));
   const invented = productCandidates(after)
-    .filter((w) => !beforeNames.has(w.join(" ")) && !productKnown(w, corpus))
+    .filter((w) => !beforeNames.has(w.join(" ")) && !productKnown(w, corpus, sources.modelTiers))
     .map((w) => w.join(" "));
   if (invented.length) return `added unknown product name(s): ${invented.join(", ")}`;
+  const bannedAdded = (sources.banned || []).filter((b) => bannedPattern(b.name).test(after) && !bannedPattern(b.name).test(before));
+  if (bannedAdded.length) return `added banned product name(s): ${bannedAdded.map((b) => b.name).join(", ")}`;
   return null;
 }
 
@@ -162,13 +165,13 @@ For each paragraph you get the problems found by a fact checker. For each proble
      claim's wording faithful to the correct_source quote.
   2. DROP THE CLAIM: remove the number or quoted phrase and keep the sentence true without it.
   3. CUT the sentence, if nothing true is left.
-For an invented product name, replace it with a real product named elsewhere in the paragraph or drop it —
-never invent another.
+For an invented product name, replace it with a real product named elsewhere in the paragraph, or with the
+product the problem says to "Use instead", or drop it — never invent another.
 If the correct_source speaker is "Host", credit "the <show> host" (never write "Host" as a name). Put a
 re-credited citation at the end of the clause it supports, not in the middle of a phrase.
 A TLDR bullet keeps its "**Bold hook:** one sentence" shape; reword the hook rather than deleting the bullet.
 Rules: change nothing that was not flagged. Never make the paragraph longer than it was. Never add a URL, number, or product name that is not already in
-the paragraph or in a correct_source you were given. Keep markdown formatting (bold, links, bullet text).
+the paragraph, in a correct_source you were given, or named as "Use instead" in a problem. Keep markdown formatting (bold, links, bullet text).
 Return JSON: {"items":[{"id": <id>, "paragraph": "<the corrected paragraph>"}]}`;
 
 function factRequest(groups) {

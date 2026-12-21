@@ -28,6 +28,8 @@ const { KB_KINDS } = require("./signal-digest.js");
 const SKILLS_DIR = path.join(process.env.HOME || "", "skills");
 const PLAYBOOK_PATH = path.join(__dirname, "..", "content", "gcp-playbook.md");
 const PRODUCTS_PATH = path.join(__dirname, "..", "config", "gcp-products.txt");
+const BANNED_PRODUCTS_PATH = path.join(__dirname, "..", "config", "banned-products.txt");
+const MODELS_PATH = path.join(__dirname, "..", "config", "models.json");
 // A briefing dated D (a Monday) is drafted from KBs extracted D-1 (Sunday).
 // The window is a week wide so a manual mid-week run, or the UTC/local date
 // split between podcast KB files, still finds its sources.
@@ -173,9 +175,31 @@ function readProductList(p = PRODUCTS_PATH) {
     .filter((p) => p.name);
 }
 
+// Product names the drafter has invented (config/banned-products.txt).
+// "Invented Name | use instead | editions" per line; "#" starts a comment.
+function readBannedProducts(p = BANNED_PRODUCTS_PATH) {
+  if (!fs.existsSync(p)) return [];
+  return fs
+    .readFileSync(p, "utf-8")
+    .split("\n")
+    .filter((l) => l.trim() && !l.trim().startsWith("#"))
+    .map((l) => {
+      const [name, useInstead] = l.split("|").map((s) => s.trim());
+      return { name, useInstead: useInstead || null };
+    })
+    .filter((b) => b.name);
+}
+
+// Gemini tier names ("Neon", "Carbon") the product check always accepts
+// (config/models.json "geminiTiers").
+function readModelTiers(p = MODELS_PATH) {
+  if (!fs.existsSync(p)) return [];
+  return JSON.parse(fs.readFileSync(p, "utf-8")).geminiTiers || [];
+}
+
 /**
  * Everything the fact checks need for one edition.
- * Returns { date, files, entries, byUrl, playbook, products, problems }.
+ * Returns { date, files, entries, byUrl, playbook, products, banned, modelTiers, problems }.
  * `problems` lists setup failures (missing playbook, no KBs) — the caller
  * must surface them, never treat them as a clean pass.
  */
@@ -202,6 +226,8 @@ function loadSources(date, opts = {}) {
     kbText: kbTexts.join("\n"),
     playbook,
     products: readProductList(opts.productsPath),
+    banned: readBannedProducts(opts.bannedPath),
+    modelTiers: readModelTiers(opts.modelsPath),
     problems,
   });
 }
@@ -249,6 +275,8 @@ module.exports = {
   parseTimestamp,
   weekKbFiles,
   readProductList,
+  readBannedProducts,
+  readModelTiers,
   entriesForUrl,
   normalizeUrl,
   PLAYBOOK_PATH,

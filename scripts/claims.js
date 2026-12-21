@@ -13,7 +13,9 @@
  *   3. check the person the draft credits is the person who said it
  *
  * and, for products: is every Google product name real, i.e. present in the
- * playbook, the week's sources, or the hand-kept config/gcp-products.txt?
+ * playbook, the week's sources, or the hand-kept config/gcp-products.txt? (Gemini
+ * tiers from config/models.json always pass; names in config/banned-products.txt
+ * always fail.)
  *
  * Every finding carries enough detail for repair-briefing.js to fix it without
  * guessing: the sentence, the claim, and — when the week's sources contain it
@@ -478,11 +480,19 @@ function productCandidates(prose) {
   return out;
 }
 
-function productKnown(words, corpus) {
+// "Gemini Neon", "Gemini 4 Neon", "Gemini 4.5 Carbon": a Gemini model tier from
+// config/models.json. Accepted even in a week whose sources never name it.
+function isModelTier(ws, tiers) {
+  if (ws[0] !== "Gemini" || !tiers || !tiers.length) return false;
+  const rest = ws.slice(1).filter((w) => !/^\d+(\.\d+)?$/.test(w));
+  return rest.length === 1 && tiers.includes(rest[0]);
+}
+
+function productKnown(words, corpus, tiers = []) {
   const tryName = (ws) => corpus.includes(` ${ws.join(" ").toLowerCase()}`);
   let ws = words.slice();
   while (ws.length >= 2) {
-    if (COMPANY_NAMES.has(ws.join(" ")) || tryName(ws)) return true;
+    if (COMPANY_NAMES.has(ws.join(" ")) || isModelTier(ws, tiers) || tryName(ws)) return true;
     if (GENERIC_TAIL.has(ws[ws.length - 1])) ws = ws.slice(0, -1);
     else return false;
   }
@@ -494,16 +504,48 @@ function productCorpus(sources) {
   return ` ${`${sources.playbook}\n${sources.kbText}\n${names}`.replace(/[*_`"“”()[\]]/g, " ").replace(/\s+/g, " ").toLowerCase()}`;
 }
 
+// A banned name matches in any capitalisation, singular or plural:
+// "Cloud Run Sandboxes" also catches "Cloud Run sandbox".
+function bannedPattern(name) {
+  const base = name.trim().replace(/(es|s)$/, "");
+  const esc = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`\\b${esc}(?:e?s)?\\b`, "i");
+}
+
 function checkProducts(md, sources) {
   const hard = [];
   const corpus = productCorpus(sources);
+  const tiers = sources.modelTiers || [];
+  const banned = (sources.banned || []).map((b) => ({ ...b, re: bannedPattern(b.name) }));
   const seen = new Set();
   for (const u of units(md)) {
     for (const s of sentencesWithLinks(u.text)) {
+      // Known inventions first, and regardless of the corpus: a KB post or the
+      // playbook quoting the phrase must not make an invented product "real".
+      const bannedHere = [];
+      for (const b of banned) {
+        const m = s.prose.match(b.re);
+        if (!m) continue;
+        bannedHere.push(b);
+        const key = `banned:${b.name}|${u.text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        hard.push({
+          check: "products",
+          section: u.section,
+          kind: u.kind,
+          unit: u.text,
+          sentence: s.prose,
+          claim: m[0],
+          banned: true,
+          message: `Product "${m[0]}" (${u.section}) does not exist — it is a known invention listed in config/banned-products.txt.${b.useInstead ? ` Use instead: ${b.useInstead}.` : ""} Or describe the capability in plain words.`,
+        });
+      }
       for (const words of productCandidates(s.prose)) {
         const name = words.join(" ");
         const key = `${name}|${u.text}`; // once per paragraph, so repair sees every place it occurs
-        if (seen.has(key) || productKnown(words, corpus)) continue;
+        if (bannedHere.some((b) => b.re.test(name))) continue; // already reported above
+        if (seen.has(key) || productKnown(words, corpus, tiers)) continue;
         seen.add(key);
         hard.push({
           check: "products",
@@ -522,7 +564,7 @@ function checkProducts(md, sources) {
 
 function productsIn(prose, sources) {
   const corpus = productCorpus(sources);
-  return productCandidates(prose).filter((w) => productKnown(w, corpus)).map((w) => w.join(" "));
+  return productCandidates(prose).filter((w) => productKnown(w, corpus, sources.modelTiers)).map((w) => w.join(" "));
 }
 
 // --- the claim check ------------------------------------------------------------------
@@ -683,6 +725,7 @@ module.exports = {
   productCandidates,
   productKnown,
   productCorpus,
+  bannedPattern,
   checkProducts,
   checkClaimsDetailed,
   checkClaims,

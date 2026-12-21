@@ -575,3 +575,8 @@ unchecked assertions.
 - **Mistake:** Wrote the crash-safety plan and asked Simon "go ahead?" without running `/plan-review`. The review then found a false fact (raw JSON is written BEFORE the KB, not after), a design flaw that would have silenced the exact failing stage (status kept in a variable inside background subshells), and a retry that would recreate the bookmark-dedup trap.
 - **Rule:** Every written plan gets `/plan-review` BEFORE it goes to Simon for approval. Never ask "approve this plan?" on an unreviewed plan.
 - **Also:** the skill's Gemini model ID had gone stale (`gemini-4-argon-medium` no longer exists in Antigravity); now `gemini-4-neon-medium`. If agy says "invalid model selection", the call never ran, so one retry with a listed model doesn't count against the two-call limit.
+
+## 2026-12-21 — A check on an unmerged branch protects nothing
+- **Mistake:** "Cloud Run Sandboxes" was removed by hand in #38, #43, #44 and the 12-21 draft, and we assumed the product check had missed it. In fact the check (PR #204, `feat/pre-review-fact-checks`) caught it fine but was never merged, so the Sunday cron ran main's lint, which has no product check at all.
+- **Rule:** When a guard "didn't fire", first confirm the code that ran: `git branch --contains <commit>` for the check's commit and the branch the cron checkout is on. Run the check's branch against the failing draft before changing any logic.
+- **Also:** A known invention goes in `config/banned-products.txt` (with a "use instead"). Banned names fail even if a KB or the playbook happens to contain the phrase, which the corpus-based check alone would allow.

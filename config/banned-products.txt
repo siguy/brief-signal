@@ -1,0 +1,10 @@
+# Google product names the drafter has invented. They do not exist.
+#
+# The product check in scripts/claims.js HARD-fails these anywhere in a draft,
+# in any capitalisation, singular or plural — even if a KB or the playbook
+# happens to contain the phrase. Stage 4b is told the same list up front.
+#
+# Add a line every time a review removes an invented product by hand.
+# Format:  Invented Name | real product(s) to use instead | editions it appeared in
+
+Cloud Run Sandboxes | Agent Runtime (managed agent execution) or Agent Gateway (governed tool access); GKE Sandbox / Agent Substrate for gVisor-isolated sandboxes | #38, #43, #44, 2026-12-21 draft
