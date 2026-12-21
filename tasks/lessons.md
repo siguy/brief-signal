@@ -534,3 +534,7 @@ unchecked assertions.
 - **Mistake:** #226 added a Python test importing `feedparser`. It passed on Simon's Mac, so I merged it; the GitHub Pages runner has no Python packages, `npm test` failed there, and the next deploy (the Edition 42 audio) never built. Earlier the same day #224's deploy had also failed (a GitHub-side glitch) and I reported "merged" without checking.
 - **Rule:** "Merged" is not "live." After every merge to main, watch the Deploy to GitHub Pages run to success and fetch the live page before reporting done.
 - **Rule:** A new Python test must pass under `python3 -S <test>` (standard library only; the runner installs only npm packages). Hiding just the imports you know about is not enough: #229 hid feedparser/requests and missed a lazy `from google import genai` inside main(). Stub them in the test or import them lazily in the script, as `fetch-bookmarks.test.py` does for twikit.
+
+## 2026-12-21 — Held the edition for review that only happens on the live site
+- **Mistake:** The weekly run left the briefing PR open "for Monday review". But Simon reviews by reading the full edition, which means it has to be live first.
+- **Rule:** After auto-fix passes (lint 0 HARD, critique pass, build OK), merge the briefing PR. Watch the deploy and confirm the `notify` job was skipped (only a new audio MP3 emails subscribers). Then email Simon a reader's critique with the live link. Never create the audio script or send the subscriber email without his go-ahead. Don't merge a PARTIAL edition or one with failing checks.
