@@ -27,6 +27,20 @@ const ANALYTICS_SNIPPET = BASE_PATH
   ? '<script data-goatcounter="https://briefsignal.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>'
   : '';
 
+// Public address, used only in share tags: link scrapers need absolute URLs.
+const SITE_URL = 'https://siguy.github.io/brief-signal';
+
+// Default share image for every page (the picture shown when a link is pasted
+// into a chat or post). Source: scripts/share-image/share-image.html
+const SHARE_IMAGE_ALT = 'Brief Signal: weekly AI market intelligence, curated by Simon Brief';
+const SHARE_IMAGE_TAGS = `<meta property="og:image" content="${SITE_URL}/share-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="${SHARE_IMAGE_ALT}" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="${SITE_URL}/share-image.jpg" />
+    <meta name="twitter:image:alt" content="${SHARE_IMAGE_ALT}" />`;
+
 // Parse YAML-ish frontmatter (simple key: value pairs between --- fences)
 function parseFrontmatter(raw) {
   const match = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -159,6 +173,8 @@ function render(template, vars) {
   let html = template;
   vars.base = vars.base || BASE_PATH;
   html = html.replaceAll('{{analytics}}', ANALYTICS_SNIPPET);
+  html = html.replaceAll('{{site_url}}', SITE_URL);
+  html = html.replaceAll('{{share_image_tags}}', SHARE_IMAGE_TAGS);
   for (const [key, val] of Object.entries(vars)) {
     html = html.replaceAll(`{{${key}}}`, val || '');
   }
@@ -265,7 +281,8 @@ function build() {
     fs.writeFileSync(path.join(briefingDir, 'index.html'), html);
   }
 
-  // Build index as redirect to latest briefing's permalink
+  // Build index as redirect to latest briefing's permalink. It carries its own
+  // share tags because many link scrapers do not follow a meta refresh.
   const latest = briefings[0];
   const latestUrlRel = `briefings/${latest.slug}/`;
   const latestUrlAbs = `${BASE_PATH}/briefings/${latest.slug}/`;
@@ -277,6 +294,12 @@ function build() {
   <meta http-equiv="refresh" content="0;url=${latestRedirect}" />
   <link rel="canonical" href="${latestUrlAbs}" />
   <title>Brief Signal</title>
+  <meta name="description" content="Weekly AI market intelligence for startup conversations" />
+  <meta property="og:title" content="Brief Signal" />
+  <meta property="og:description" content="Weekly AI market intelligence for startup conversations" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${SITE_URL}/" />
+  ${SHARE_IMAGE_TAGS}
 </head>
 <body>
   <p>Redirecting to <a href="${latestRedirect}">the latest briefing</a>...</p>

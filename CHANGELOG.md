@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **Share image for link previews** (`static/share-image.jpg`, source `scripts/share-image/share-image.html`) — `build.js` adds `og:image` and large-card Twitter tags to every page, including the homepage redirect, which previously had no share tags. `og:url` is now absolute; it was a bare path that resolved outside `/brief-signal/`. Checked on every built page by `build.test.js`.
+
 ### Changed
 - **TTS moved to `gemini-3.8-flash-tts`** (`scripts/generate-audio.js`) — off `gemini-2.5-pro-tts`, which Google's migration guide now lists as an "earlier" model and which timed out on ~2/3 of requests for Edition #40. 3.8 is on a different API: `generateContent` on the Gemini Enterprise API (`aiplatform.googleapis.com`, location `global`), called over REST with `google-auth-library` (the `@google-cloud/text-to-speech` dependency is removed). Request shape per Google's migration guide: style prompt in `parts[].speechMetadata.style` (not in the text, which may be read aloud), voice in `speechConfig.voiceConfig.voice`; no `temperature`/`topP`/`systemInstruction` (rejected). The API returns WAV (16-bit, 24 kHz, mono), not MP3, so the script joins the chunks' PCM and encodes a 48 kbps mono MP3 with **ffmpeg** (now required on PATH), levelled with `loudnorm` to about -16 LUFS. Past episodes sat near -22, so new ones play louder. A whole ~7.5 KB script fits in one request (8,192-token input limit) and came back complete, so a normal edition is now **one chunk with no seams**. `MAX_BYTES` default raised to 10,000. Live: Edition #40's script took 50s in one call. **Voice A/B before swapping** (same script, Fenrir): median pitch 136 Hz on both 2.5 Pro and 3.8 (the rejected 3.1 preview was ~40 Hz higher). 3.8 has less low end, 24% of energy below 250 Hz against 31-40% on 2.5 Pro. Chunk cache and resume from #216 kept (now `.wav`). **Rollback:** revert this commit and `npm install`.
 

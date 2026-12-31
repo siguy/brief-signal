@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  Source for static/share-image.jpg, the picture shown when a Brief Signal link is shared.
+  Keep it evergreen: no edition number, date or headline.
+  Colours, fonts, pill and gold dot come from input.css and template.html.
+
+  To change it, edit this file, then from the repo root run:
+    node ~/skills/mobile-screenshot/scripts/mshot.mjs "file://$PWD/scripts/share-image/share-image.html" /tmp/share.png 630 1200 3000
+    ffmpeg -y -i /tmp/share.png -vf scale=1200:630:flags=lanczos -q:v 2 static/share-image.jpg
+-->
+<meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Playfair+Display:ital,wght@1,400&family=JetBrains+Mono:wght@400;700&display=block">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  body { position: relative; width: 1200px; height: 630px; overflow: hidden; background: #0D0D12; font-family: Inter, sans-serif; color: #FAF8F5; -webkit-font-smoothing: antialiased; }
+  .signal { position: absolute; left: 0; top: 0; }
+  .text { position: absolute; left: 72px; top: 0; height: 630px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; }
+  .pill { font: 700 25px "JetBrains Mono", monospace; letter-spacing: .14em; text-transform: uppercase; color: #C9A84C; padding: 13px 28px; border: 2px solid rgba(201,168,76,.4); border-radius: 99px; background: #1f1d18; }
+  h1 { margin: 34px 0 0 -8px; font-size: 158px; line-height: .95; font-weight: 400; letter-spacing: -.055em; }
+  p { margin-top: 38px; font: italic 42px "Playfair Display", serif; color: #9CA3AF; }
+  p b { font-weight: 400; color: #FAF8F5; }
+</style>
+<svg class="signal" width="1200" height="630" fill="none" stroke="#C9A84C">
+  <defs><radialGradient id="g"><stop stop-color="#C9A84C" stop-opacity=".28"/><stop offset="1" stop-color="#C9A84C" stop-opacity="0"/></radialGradient></defs>
+  <circle cx="1005" cy="315" r="330" fill="url(#g)" stroke="none"/>
+  <g stroke-width="2.5">
+    <circle cx="1005" cy="315" r="105" opacity=".75"/>
+    <circle cx="1005" cy="315" r="170" opacity=".5"/>
+    <circle cx="1005" cy="315" r="240" opacity=".32"/>
+    <circle cx="1005" cy="315" r="315" opacity=".2"/>
+  </g>
+  <circle cx="1005" cy="315" r="48" fill="#C9A84C" stroke="none"/>
+</svg>
+<div class="text">
+  <div class="pill">Weekly AI market intelligence</div>
+  <h1>Brief<br>Signal</h1>
+  <p>Curated by <b>Simon Brief</b></p>
+</div>
