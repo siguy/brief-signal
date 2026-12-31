@@ -47,5 +47,47 @@ test('built site stays well under the 1 GB Pages limit', () => {
   assert.ok(mb < 500, `dist is ${mb.toFixed(0)} MB`);
 });
 
+// Share tags: link scrapers need absolute URLs, and the homepage is a redirect
+// page built separately from template.html, so check every generated page.
+const SITE = 'https://siguy.github.io/brief-signal';
+const DIST_ROOT = path.join(__dirname, 'dist');
+const pages = fs.readdirSync(DIST_ROOT, { recursive: true })
+  .filter(f => path.basename(f) === 'index.html');
+const metaValues = (html, key) =>
+  [...html.matchAll(new RegExp(`<meta (?:property|name)="${key}" content="([^"]*)"`, 'g'))].map(m => m[1]);
+
+test('every page carries exactly one set of share tags', () => {
+  const editions = fs.readdirSync(CONTENT).filter(f => f.endsWith('.md')).length;
+  assert.ok(pages.includes('index.html') && pages.length > editions, `only ${pages.length} pages found`);
+  for (const page of pages) {
+    const html = fs.readFileSync(path.join(DIST_ROOT, page), 'utf8');
+    const route = page.replace(/index\.html$/, '');
+    const expected = {
+      'og:image': `${SITE}/share-image.jpg`,
+      'og:image:width': '1200',
+      'og:image:height': '630',
+      'twitter:image': `${SITE}/share-image.jpg`,
+      'twitter:card': 'summary_large_image',
+      'og:url': `${SITE}/${route}`,
+    };
+    for (const [key, value] of Object.entries(expected)) {
+      assert.deepStrictEqual(metaValues(html, key), [value], `${page}: ${key}`);
+    }
+    for (const key of ['og:title', 'og:image:alt', 'twitter:image:alt']) {
+      const found = metaValues(html, key);
+      assert.ok(found.length === 1 && found[0], `${page}: ${key}`);
+    }
+  }
+});
+
+test('share image ships in dist as a 1200x630 JPEG under 300 KB', () => {
+  const buf = fs.readFileSync(path.join(DIST_ROOT, 'share-image.jpg'));
+  assert.ok(buf.length < 300 * 1024, `${buf.length} bytes`);
+  // Walk JPEG segments to the start-of-frame marker, which holds height and width.
+  let i = 2;
+  while (i < buf.length && !(buf[i + 1] >= 0xc0 && buf[i + 1] <= 0xc2)) i += 2 + buf.readUInt16BE(i + 2);
+  assert.deepStrictEqual([buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5)], [1200, 630]);
+});
+
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nAll build tests passed');
