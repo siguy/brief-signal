@@ -27,7 +27,18 @@ const path = require("path");
 
 const SKILLS_DIR = path.join(process.env.HOME, "skills");
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
+const SOURCE_TIERS_PATH = path.join(__dirname, "..", "config", "source-tiers.json");
 const MAX_AGE_DAYS = 14;
+
+function escapeRegex(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function loadSourceTiers(tiersPath = SOURCE_TIERS_PATH) {
+  return JSON.parse(fs.readFileSync(tiersPath, "utf-8"));
+}
+
+const SOURCE_TIERS = loadSourceTiers();
 
 // Must match EMPTY_MARKER in the extractors and EMPTY_MARKER_RE in
 // generate-briefing.js — one convention, read by every consumer.
@@ -49,11 +60,18 @@ const KB_KINDS = [
 // so it gets surfaced on provenance alone, before anything weighs its interest.
 // Competitor list set with Simon 2026-08-03: AWS, Azure/Microsoft, the frontier
 // labs (OpenAI, Anthropic, Meta, Mistral, xAI) and the Chinese open-weight labs.
-const FIRST_PARTY_HANDLE =
-  /\*\*\[@(Google|GoogleAI|GoogleCloud|GoogleDeepMind|OpenAI|AnthropicAI|Microsoft|MSFT|Azure|AzureAI|AWS|awscloud|MistralAI|xai|Meta|AIatMeta|deepseek_ai|Alibaba_Qwen|Qwen|Kimi_Moonshot|MoonshotAI)\b/i;
+// Tier 0 lane A — loaded from config/source-tiers.json (single owner, shared
+// with build-candidate-cards.js). Matches BOTH current `### [@handle` and
+// legacy `**[@handle` headers so author-header checks work across all KBs.
+const FIRST_PARTY_HANDLE = new RegExp(
+  `^(?:###\\s*|\\*\\*)?\\[@(?:${SOURCE_TIERS.t1_handles.map(escapeRegex).join("|")})\\b`,
+  "i"
+);
 
-const FIRST_PARTY_DOMAIN =
-  /https?:\/\/(?:www\.)?(?:blog\.google|ai\.google|cloud\.google\.com|deepmind\.google|openai\.com|anthropic\.com|ai\.meta\.com|mistral\.ai|x\.ai|aws\.amazon\.com|azure\.microsoft\.com|deepseek\.com|qwen\.ai|moonshot\.(?:ai|cn))/i;
+const FIRST_PARTY_DOMAIN = new RegExp(
+  `https?:\\/\\/(?:www\\.)?(?:${SOURCE_TIERS.t1_domains.map(escapeRegex).join("|")})(?=[\\/\\s?#]|$)`,
+  "i"
+);
 
 // Tier 0 lane B — anything naming Google's own surface area, whoever said it.
 // Narrower than the full competitor set on purpose: Google is the employer, so
@@ -102,12 +120,16 @@ function findKnowledgeBases() {
   }).filter(Boolean);
 }
 
-// Each KB kind delimits entries differently. Podcasts and the playlist use
-// headings; bookmarks use a bold markdown link at line start.
+// Each KB kind delimits entries differently. Podcasts and lab news use `## `,
+// playlist uses `### #N`, and bookmarks support BOTH current `### [@handle`
+// headings (Oct 2026+) and legacy `**[@handle` headings while skipping non-
+// bookmark `### Tools to try` style section headers.
 function splitEntries(kb) {
   const raw =
     kb.kind === "bookmarks"
-      ? kb.content.split(/\n(?=\*\*\[)/).filter((e) => e.startsWith("**["))
+      ? kb.content
+          .split(/\n(?=### \[@|\*\*\[)/)
+          .filter((e) => /^(?:### \[@|\*\*\[)/.test(e))
       : kb.kind === "playlist"
         ? kb.content.split(/\n(?=### #\d)/).filter((e) => e.startsWith("### #"))
         : kb.content.split(/\n(?=## )/).filter((e) => /^## .+\(\d{4}-\d{2}-\d{2}\)/.test(e));
@@ -117,6 +139,8 @@ function splitEntries(kb) {
     const link = header.match(/\]\((https?:\/\/[^)\s]+)\)/);
     const bare = text.match(/(https?:\/\/[^\s)\]]+)/);
     const grade = text.match(/\*\*GCP Relevance:\*\*\s*(HIGH|MEDIUM|LOW)/i);
+    const handleMatch = header.match(/\[@([A-Za-z0-9_]+)/);
+    const authorHandle = handleMatch ? handleMatch[1] : null;
     // The podcast KB carries a SECOND, independent grade — see the comment in
     // extract-podcasts.js. `grade` above is GCP Relevance ("can a seller act on
     // it"), which drives the Tier 0 lanes. `editorialSignal` is "does it matter
@@ -138,7 +162,10 @@ function splitEntries(kb) {
       .filter((u) => !/^https?:\/\/t\.co\//i.test(u));
     return {
       source: kb.label,
+      kind: kb.kind,
       header: header.replace(/^#+\s*/, "").replace(/\*\*/g, "").trim(),
+      rawHeader: header,
+      authorHandle,
       url: link ? link[1] : bare ? bare[1] : null,
       urls,
       grade: grade ? grade[1].toUpperCase() : null,
@@ -162,7 +189,7 @@ function draftUrls(draftPath) {
 // Strip trailing punctuation and tracking params, but KEEP meaningful query
 // params. Dropping the query entirely collapses every https://youtube.com/watch
 // ?v=<id> to the same string, so one cited video would mark every video cited.
-const TRACKING_PARAMS = /^(utm_[a-z]+|si|feature|ab_channel|t|s|ref|ref_src|fbclid|gclid)$/i;
+const TRACKING_PARAMS = /^(utm_[a-z]+|si|feature|ab_channel|t|s|ref|ref_src|fbclid|gclid|access_token)$/i;
 
 function normalizeUrl(u) {
   const clean = u.replace(/[.,;)]+$/, "").toLowerCase();
@@ -275,7 +302,11 @@ function main() {
   const labNews = entries.filter(isLabNews);
 
   const isLow = (e) => e.grade === "LOW";
-  const laneA = curated.filter((e) => FIRST_PARTY_HANDLE.test(e.text) || FIRST_PARTY_DOMAIN.test(e.text));
+  const laneA = curated.filter(
+    (e) =>
+      FIRST_PARTY_HANDLE.test(e.rawHeader || e.header) ||
+      FIRST_PARTY_DOMAIN.test(e.text)
+  );
   const laneB = curated.filter((e) => !laneA.includes(e) && !isLow(e) && GOOGLE_MENTION.test(e.text));
   const laneC = curated.filter(
     (e) => !laneA.includes(e) && !laneB.includes(e) && !isLow(e) && COMPETITOR_MENTION.test(e.text)
@@ -372,4 +403,6 @@ module.exports = {
   GOOGLE_MENTION,
   COMPETITOR_MENTION,
   KB_KINDS,
+  loadSourceTiers,
+  SOURCE_TIERS_PATH,
 };

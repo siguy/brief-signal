@@ -1,0 +1,79 @@
+{
+  "t1_handles": [
+    "Google",
+    "GoogleAI",
+    "GoogleCloud",
+    "GoogleDeepMind",
+    "OfficialLoganK",
+    "OpenAI",
+    "AnthropicAI",
+    "Microsoft",
+    "MSFT",
+    "Azure",
+    "AzureAI",
+    "AWS",
+    "awscloud",
+    "MistralAI",
+    "xai",
+    "Meta",
+    "AIatMeta",
+    "deepseek_ai",
+    "Alibaba_Qwen",
+    "Qwen",
+    "Kimi_Moonshot",
+    "MoonshotAI",
+    "Nvidia"
+  ],
+  "t1_domains": [
+    "blog.google",
+    "ai.google",
+    "cloud.google.com",
+    "deepmind.google",
+    "antigravity.google",
+    "github.com/gke-labs",
+    "openai.com",
+    "anthropic.com",
+    "ai.meta.com",
+    "mistral.ai",
+    "x.ai",
+    "aws.amazon.com",
+    "azure.microsoft.com",
+    "deepseek.com",
+    "qwen.ai",
+    "moonshot.ai",
+    "moonshot.cn",
+    "sec.gov",
+    "nvidianews.nvidia.com"
+  ],
+  "t2_outlets": {
+    "domains": [
+      "stratechery.com",
+      "acquired.fm",
+      "theinformation.com",
+      "newsletter.pragmaticengineer.com",
+      "interconnects.ai",
+      "interconnects.substack.com",
+      "kenhuangus.substack.com",
+      "semianalysis.com",
+      "tomtunguz.com"
+    ],
+    "handles": [
+      "SemiAnalysis_",
+      "ttunguz",
+      "stratechery",
+      "benedictevans",
+      "karpathy",
+      "emollick"
+    ]
+  },
+  "t3_builder_handles": [
+    "zachlloydtweets",
+    "lqiao",
+    "Saboo_Shubham_",
+    "_mohansolo",
+    "garrytan",
+    "levie",
+    "amjad",
+    "cognition"
+  ]
+}
