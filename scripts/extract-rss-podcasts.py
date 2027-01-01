@@ -314,6 +314,89 @@ def strip_code_fences(text: str) -> str:
     return text
 
 
+MODELS_CONFIG_PATH = PROJECT_DIR / "config" / "models.json"
+VALID_THINKING_LEVELS = {"MINIMAL", "LOW", "MEDIUM", "HIGH"}
+
+
+def _read_dotenv(dotenv_path: Path) -> dict[str, str]:
+    """Minimal stdlib .env reader so standalone runs honor MODEL_* overrides."""
+    values: dict[str, str] = {}
+    if not dotenv_path.exists():
+        return values
+    for raw in dotenv_path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        val = val.strip().strip('"').strip("'")
+        if key:
+            values[key] = val
+    return values
+
+
+def load_model_config(
+    role: str,
+    config_path: Path = MODELS_CONFIG_PATH,
+    env: dict[str, str] | None = None,
+    dotenv_path: Path | None = None,
+) -> dict:
+    """Read role model/thinkingLevel from config/models.json with .env/env overrides."""
+    cfg = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    roles = cfg.get("roles") or {}
+    if role not in roles:
+        raise ValueError(f"Unknown model role: {role}")
+    role_def = roles[role]
+    active_env = dict(os.environ if env is None else env)
+    dot_path = PROJECT_DIR / ".env" if dotenv_path is None else Path(dotenv_path)
+    for k, v in _read_dotenv(dot_path).items():
+        if k not in active_env:
+            active_env[k] = v
+
+    env_key = role_def.get("env")
+    raw_model = active_env.get(env_key) if env_key else None
+    if raw_model is None or raw_model == "":
+        model = str(role_def.get("model") or "").strip()
+    elif not raw_model.strip():
+        raise ValueError(f"Environment override {env_key} for role {role!r} cannot be whitespace-only")
+    else:
+        model = raw_model.strip()
+    if not model:
+        raise ValueError(f"Role {role!r} has an empty model name")
+
+    think_key = f"{env_key}_THINKING" if env_key else None
+    raw_think = active_env.get(think_key) if think_key else None
+    candidate = role_def.get("thinkingLevel") if (raw_think is None or raw_think == "") else raw_think
+    if candidate is None:
+        thinking_level = None
+    else:
+        upper = str(candidate).strip().upper()
+        if not upper:
+            raise ValueError(f"Environment override {think_key} for role {role!r} cannot be whitespace-only")
+        if upper in ("NONE", "NULL"):
+            thinking_level = None
+        elif upper in VALID_THINKING_LEVELS:
+            thinking_level = upper
+        else:
+            raise ValueError(
+                f"Invalid thinkingLevel {candidate!r} for role {role!r}; "
+                f"allowed: {', '.join(sorted(VALID_THINKING_LEVELS))}, NONE, null"
+            )
+    return {"role": role, "model": model, "thinking_level": thinking_level}
+
+
+def _gen_config(prompt: str, model_cfg: dict) -> dict:
+    cfg = {
+        "system_instruction": prompt,
+        "response_mime_type": "application/json",
+    }
+    if model_cfg.get("thinking_level"):
+        cfg["thinking_config"] = {"thinking_level": model_cfg["thinking_level"]}
+    return cfg
+
+
 def extract_intelligence(client, system_prompt: str, podcast: dict, episode: dict, transcript: str, has_speaker_labels: bool) -> dict | None:
     """L1 extraction via Gemini."""
     prompt = system_prompt
@@ -330,15 +413,12 @@ Date: {episode.get('date', 'unknown')}
 
 {transcript}"""
 
+    model_cfg = load_model_config("extractL1")
     try:
         response = client.models.generate_content(
-            model="gemini-3.8-flash",
+            model=model_cfg["model"],
             contents=user_message,
-            config={
-                "system_instruction": prompt,
-                "response_mime_type": "application/json",
-                "thinking_config": {"thinking_level": "HIGH"},
-            },
+            config=_gen_config(prompt, model_cfg),
         )
         return json.loads(strip_code_fences(response.text))
     except json.JSONDecodeError:
@@ -360,15 +440,12 @@ def deep_dive(client, deep_dive_prompt: str, level1_data: dict, transcript: str)
 
 {transcript}"""
 
+    model_cfg = load_model_config("extractL2")
     try:
         response = client.models.generate_content(
-            model="gemini-3.8-flash",
+            model=model_cfg["model"],
             contents=user_message,
-            config={
-                "system_instruction": deep_dive_prompt,
-                "response_mime_type": "application/json",
-                "thinking_config": {"thinking_level": "HIGH"},
-            },
+            config=_gen_config(deep_dive_prompt, model_cfg),
         )
         return json.loads(strip_code_fences(response.text))
     except json.JSONDecodeError:
@@ -764,8 +841,11 @@ def main() -> None:
         sys.exit(1)
 
     today = datetime.now().strftime("%Y-%m-%d")
+    l1_cfg = load_model_config("extractL1")
+    l2_cfg = load_model_config("extractL2")
     log("=== RSS Podcast Intelligence Extraction ===")
     log(f"Date: {today}, looking back {LOOKBACK_DAYS} days")
+    log(f"Models: L1={l1_cfg['model']} ({l1_cfg['thinking_level'] or 'none'}), L2={l2_cfg['model']} ({l2_cfg['thinking_level'] or 'none'})")
 
     # Load config
     podcasts = load_config()
