@@ -162,15 +162,17 @@ def get_entry_body(entry) -> str | None:
 def fetch_recent_episodes(podcast: dict) -> list[dict]:
     """Fetch episodes from the last LOOKBACK_DAYS days from an RSS feed."""
     # A subscriber feed carries the subscriber's token in its URL, so the config
-    # names an env var (rssUrlEnv) and the URL itself lives only in .env.
-    rss_url = podcast.get("rssUrl")
-    if not rss_url and podcast.get("rssUrlEnv"):
-        rss_url = os.environ.get(podcast["rssUrlEnv"], "").strip()
-        if not rss_url:
-            warn(f"${podcast['rssUrlEnv']} is not set in .env — skipping {podcast['name']}")
-            return []
+    # names an env var (rssUrlEnv) and the URL itself lives only in .env. Check
+    # rssUrlEnv FIRST so a subscriber feed overrides a public rssUrl when set.
+    env_name = podcast.get("rssUrlEnv")
+    rss_url = os.environ.get(env_name, "").strip() if env_name else ""
     if not rss_url:
-        warn(f"No rssUrl for {podcast['name']}")
+        rss_url = (podcast.get("rssUrl") or "").strip()
+    if not rss_url:
+        if env_name:
+            warn(f"${env_name} is not set in .env — skipping {podcast['name']}")
+        else:
+            warn(f"No rssUrl for {podcast['name']}")
         return []
 
     feed = feedparser.parse(rss_url)
@@ -182,8 +184,8 @@ def fetch_recent_episodes(podcast: dict) -> list[dict]:
     episodes = []
 
     for entry in feed.entries:
-        # Parse published date
-        pub = entry.get("published_parsed")
+        # Parse published date (fall back to updated_parsed for Atom feeds)
+        pub = entry.get("published_parsed") or entry.get("updated_parsed")
         if not pub:
             continue
         pub_dt = datetime(*pub[:6], tzinfo=timezone.utc)
