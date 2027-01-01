@@ -30,13 +30,24 @@ jobs:
       - name: Run test suite
         run: npm test
 
-      - name: Smoke build (root domain)
-        run: npm run build
-        env:
-          BASE_PATH: ""
-          ENABLE_ANALYTICS: "0"
+      - name: Build CSS
+        run: npm run build:css
 
-      - name: Smoke build (GitHub Pages subpath)
-        run: npm run build
+      - name: Verify build (GitHub Pages subpath)
+        run: node build.test.js
         env:
           BASE_PATH: /brief-signal
+
+      - name: Verify build (Vercel preview)
+        run: node build.test.js
+        env:
+          VERCEL_ENV: preview
+          BASE_PATH: ""
+
+      - name: Verify build (Vercel production)
+        run: |
+          node build.test.js
+          node -e "const fs=require('fs'); const html=fs.readFileSync('dist/index.html','utf8'); if (html.includes('siguy.github.io')) throw new Error('Leaked siguy.github.io in Vercel prod index.html'); if (!html.includes('https://briefsignal.ai/briefings/')) throw new Error('Missing briefsignal.ai canonical in Vercel prod index.html');"
+        env:
+          VERCEL_ENV: production
+          BASE_PATH: ""

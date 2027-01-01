@@ -13,6 +13,8 @@ const {
   alreadySent,
   main,
   MAX_PAGES,
+  SITE_URL,
+  resolveSiteUrl,
 } = require('./send-email');
 
 function makeResponse(body, status = 200) {
@@ -332,7 +334,50 @@ async function run() {
       }
     }
 
-    // 6. Missing BUTTONDOWN_API_KEY throws when no apiKey is injected
+    // 6. resolveSiteUrl defaults to briefsignal.ai and strips whitespace/multiple trailing slashes
+    assert.strictEqual(resolveSiteUrl({}), 'https://briefsignal.ai');
+    assert.strictEqual(resolveSiteUrl({ SITE_URL: '   ' }), 'https://briefsignal.ai');
+    assert.strictEqual(
+      resolveSiteUrl({ SITE_URL: '  https://siguy.github.io/brief-signal///  ' }),
+      'https://siguy.github.io/brief-signal'
+    );
+    assert.strictEqual(SITE_URL, resolveSiteUrl(process.env));
+    if (!process.env.SITE_URL) {
+      assert.strictEqual(SITE_URL, 'https://briefsignal.ai');
+    }
+
+    // 7. assertLivePublished and main() strip multiple trailing slashes on override URL
+    {
+      const calledUrls = [];
+      let postedBody = null;
+      await main({
+        contentDir: tmpBriefings,
+        audioDir: tmpAudio,
+        siteUrl: 'https://siguy.github.io/brief-signal///',
+        apiKey: 'test-key',
+        async fetchImpl(url, opts = {}) {
+          calledUrls.push(`${opts.method || 'GET'} ${url}`);
+          if (url.includes('/v1/emails?ordering=-creation_date')) {
+            return makeResponse({ results: [], next: null });
+          }
+          if (opts.method === 'POST' && url.endsWith('/v1/emails')) {
+            postedBody = JSON.parse(opts.body);
+            return makeResponse({ id: 'email_123' });
+          }
+          return makeResponse({}, 200);
+        },
+      });
+      assert.deepStrictEqual(calledUrls.slice(0, 2), [
+        'HEAD https://siguy.github.io/brief-signal/briefings/2026-12-28/',
+        'HEAD https://siguy.github.io/brief-signal/audio/2026-12-28.mp3',
+      ]);
+      assert.ok(
+        postedBody && postedBody.body.includes('href="https://siguy.github.io/brief-signal/briefings/2026-12-28/"'),
+        'email CTA href must strip multiple trailing slashes'
+      );
+    }
+
+    // 8. Missing BUTTONDOWN_API_KEY throws when no apiKey is injected
     const prevKey = process.env.BUTTONDOWN_API_KEY;
     delete process.env.BUTTONDOWN_API_KEY;
     try {
