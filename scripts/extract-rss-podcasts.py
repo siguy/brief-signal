@@ -50,7 +50,7 @@ TMP_DIR = Path("/tmp/brief-signal-rss")
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-MAX_DEEP_DIVES = 3
+MAX_DEEP_DIVES = int(os.environ.get("MAX_DEEP_DIVES", "3"))
 # Days back to scan. Default 7 (weekly). Override via the LOOKBACK_DAYS env var for a
 # multi-week catch-up (e.g. LOOKBACK_DAYS=21). generate-weekly.sh exports it for the run.
 LOOKBACK_DAYS = int(os.environ.get("LOOKBACK_DAYS", "7"))
@@ -495,16 +495,57 @@ def episode_url_of(ep: dict) -> str:
     return ep.get("episode_url") or ep.get("url", "")
 
 
+def rank_deep_dive_candidates(extractions: list[dict]) -> list[dict]:
+    """Deterministically rank HIGH-signal episodes so MAX_DEEP_DIVES picks
+    marquee guests and primary launches instead of config scan order."""
+    def score(ep: dict) -> int:
+        s = 0
+        if ep.get("primary_launch") is True:
+            s += 4
+        if ep.get("marquee_guest") is True:
+            s += 4
+        gcp = ep.get("gcp_intelligence")
+        rel = gcp.get("relevance") if isinstance(gcp, dict) else None
+        if rel == "HIGH":
+            s += 3
+        elif rel == "MEDIUM":
+            s += 1
+        if len(ep.get("notable_quotes") or []) >= 4:
+            s += 1
+        if len(ep.get("intent_signals") or []) >= 1:
+            s += 1
+        return s
+
+    highs = [e for e in (extractions or []) if isinstance(e, dict) and e.get("signal_rating") == "HIGH"]
+    # Sort ascending by title, then descending by date, then descending by score (stable sort).
+    highs.sort(key=lambda e: str(e.get("episode_title") or ""))
+    highs.sort(key=lambda e: str(e.get("date") or ""), reverse=True)
+    highs.sort(key=score, reverse=True)
+    return highs
+
+
 def format_episode_entry(ep: dict, dd: dict | None) -> str:
     """One episode's KB entry. Every model-returned item is read through
     _get/_text: a malformed item is skipped or defaulted, never fatal."""
     ep_num = f" {ep['episode_number']}" if ep.get("episode_number") else ""
+    flags = []
+    if ep.get("marquee_guest") is True:
+        flags.append("marquee_guest")
+    if ep.get("primary_launch") is True:
+        flags.append("primary_launch")
+    flag_seg = f' | **Flags:** {", ".join(flags)}' if flags else ""
+    event_date = ep.get("event_date")
+    event_seg = (
+        f" | **Event Date:** {event_date}"
+        if isinstance(event_date, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", event_date)
+        else ""
+    )
     md = f'## {_get(ep, "podcast_name")}{ep_num} ({ep.get("date") or "unknown"}) — "{_get(ep, "episode_title", "Untitled")}"\n'
     md += f'**Source:** [{_get(ep, "podcast_name")} (RSS)]({episode_url_of(ep)})\n'
     # Label MUST match extract-podcasts.js — this stage appends to the same
     # KB file, so two spellings would put two names for one field in one
     # document. See the two-grade comment in extract-podcasts.js.
-    md += f'**Duration:** {ep.get("duration_min") or "?"} min | **Editorial Signal:** {ep.get("signal_rating", "?")}\n\n'
+    md += f'**Duration:** {ep.get("duration_min") or "?"} min | **Editorial Signal:** {ep.get("signal_rating", "?")}{flag_seg}{event_seg}\n\n'
 
     # Notable Quotes
     md += "### Notable Quotes\n"
@@ -959,8 +1000,8 @@ def main() -> None:
         log("No extractions produced. Exiting.")
         return
 
-    # Deep dives for HIGH episodes (max MAX_DEEP_DIVES)
-    high_episodes = [e for e in extractions if e.get("signal_rating") == "HIGH"][:MAX_DEEP_DIVES]
+    # Deep dives for HIGH episodes (ranked deterministically, max MAX_DEEP_DIVES)
+    high_episodes = rank_deep_dive_candidates(extractions)[:MAX_DEEP_DIVES]
     deep_dives: dict[str, dict] = {}
     for ep in high_episodes:
         ep_url = ep.get("episode_url") or ep.get("url", "")
@@ -996,6 +1037,10 @@ def main() -> None:
             "url": ep_url,
             "duration_min": ep.get("duration_min"),
             "signal_rating": ep.get("signal_rating"),
+            "signal_rating_reason": ep.get("signal_rating_reason"),
+            "marquee_guest": ep.get("marquee_guest") is True,
+            "primary_launch": ep.get("primary_launch") is True,
+            "event_date": ep.get("event_date"),
             "notable_quotes": ep.get("notable_quotes"),
             "consensus_signals": ep.get("consensus_signals"),
             "debate_points": ep.get("debate_points"),

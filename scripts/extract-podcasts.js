@@ -23,7 +23,7 @@ const RAW_DIR = path.join(process.env.HOME, "info-agg", "prompts");
 const EXTRACTIONS_DIR = path.join(process.env.HOME, "info-agg", "extractions");
 const L1_PROMPT_PATH = path.join(__dirname, "podcast-extraction-prompt.md");
 const L2_PROMPT_PATH = path.join(__dirname, "podcast-deep-dive-prompt.md");
-const MAX_DEEP_DIVES = 3;
+const MAX_DEEP_DIVES = Number(process.env.MAX_DEEP_DIVES) || 3;
 // How many days back to scan for episodes. Default 7 (weekly run). Override with
 // the LOOKBACK_DAYS env var for a multi-week catch-up (e.g. LOOKBACK_DAYS=21 after
 // being away 3 weeks). generate-weekly.sh exports it so one setting covers the run.
@@ -423,6 +423,36 @@ ${extractions.length === 0 ? EMPTY_MARKER + "\n" : ""}
   return md + formatKbEntries(extractions, deepDives);
 }
 
+function formatEpisodeFlags(ep) {
+  const flags = [];
+  if (ep && ep.marquee_guest === true) flags.push("marquee_guest");
+  if (ep && ep.primary_launch === true) flags.push("primary_launch");
+  return flags;
+}
+
+function rankDeepDiveCandidates(extractions) {
+  const score = (ep) => {
+    let s = 0;
+    if (ep.primary_launch === true) s += 4;
+    if (ep.marquee_guest === true) s += 4;
+    const rel = ep.gcp_intelligence && ep.gcp_intelligence.relevance;
+    if (rel === "HIGH") s += 3;
+    else if (rel === "MEDIUM") s += 1;
+    if ((ep.notable_quotes || []).length >= 4) s += 1;
+    if ((ep.intent_signals || []).length >= 1) s += 1;
+    return s;
+  };
+  return [...(extractions || [])]
+    .filter((e) => e && e.signal_rating === "HIGH")
+    .sort((a, b) => {
+      const diff = score(b) - score(a);
+      if (diff !== 0) return diff;
+      const dateCmp = String(b.date || "").localeCompare(String(a.date || ""));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.episode_title || "").localeCompare(String(b.episode_title || ""));
+    });
+}
+
 function formatKbEntries(extractions, deepDives) {
   let md = "";
   // Sort by editorial signal: HIGH first, then MEDIUM, then LOW
@@ -432,9 +462,14 @@ function formatKbEntries(extractions, deepDives) {
   );
 
   for (const ep of sorted) {
+    const flags = formatEpisodeFlags(ep);
+    const flagSeg = flags.length ? ` | **Flags:** ${flags.join(", ")}` : "";
+    const eventSeg = typeof ep.event_date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(ep.event_date)
+      ? ` | **Event Date:** ${ep.event_date}`
+      : "";
     md += `## ${ep.podcast_name}${ep.episode_number ? ` ${ep.episode_number}` : ""} (${ep.date || "unknown"}) — "${ep.episode_title}"
 **Source:** [${ep.podcast_name} (YouTube)](${ep.url})
-**Duration:** ${ep.duration_min || "?"} min | **Editorial Signal:** ${ep.signal_rating}
+**Duration:** ${ep.duration_min || "?"} min | **Editorial Signal:** ${ep.signal_rating}${flagSeg}${eventSeg}
 
 ### Notable Quotes
 `;
@@ -600,6 +635,10 @@ function writeOutputs({ extractions, deepDives, today, rawDir = RAW_DIR, skillsD
     url: e.url,
     duration_min: e.duration_min,
     signal_rating: e.signal_rating,
+    signal_rating_reason: e.signal_rating_reason || null,
+    marquee_guest: e.marquee_guest === true,
+    primary_launch: e.primary_launch === true,
+    event_date: e.event_date || null,
     notable_quotes: e.notable_quotes,
     consensus_signals: e.consensus_signals,
     debate_points: e.debate_points,
@@ -817,10 +856,8 @@ async function main() {
     await Promise.all(batch.map(processEpisode));
   }
 
-  // Deep dives for HIGH episodes (max MAX_DEEP_DIVES) — run in parallel
-  const highEpisodes = extractions
-    .filter((e) => e.signal_rating === "HIGH")
-    .slice(0, MAX_DEEP_DIVES);
+  // Deep dives for HIGH episodes (ranked deterministically, max MAX_DEEP_DIVES)
+  const highEpisodes = rankDeepDiveCandidates(extractions).slice(0, MAX_DEEP_DIVES);
   const deepDives = {};
   log(`Running ${highEpisodes.length} deep dives in parallel...`);
   await Promise.all(highEpisodes.map(async (ep) => {
@@ -871,4 +908,6 @@ module.exports = {
   coverageReport,
   parseVtt,
   writeOutputs,
+  rankDeepDiveCandidates,
+  formatKnowledgeBase,
 };
