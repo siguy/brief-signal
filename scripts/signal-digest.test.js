@@ -263,6 +263,45 @@ test("parseArgs reads --lineup for the pre-draft sweep", () => {
   assert.strictEqual(args.lineup, "drafts/2026-08-10-lineup.md");
 });
 
+// --- PR 2C-1: current ### [@handle ...] bookmark format + author-header lane A ---
+
+test("splitEntries parses current ### [@handle ...] bookmarks and skips ### section headers", () => {
+  const kb = {
+    label: "Bookmarks",
+    kind: "bookmarks",
+    content: [
+      "# X Bookmarks Knowledge Base — 2026-12-27",
+      "",
+      "## Google Cloud, Gemini & Antigravity",
+      "",
+      "### [@GoogleDeepMind (2026-12-22) — Gemini Helium launch](https://x.com/GoogleDeepMind/status/2134)",
+      "We are launching Gemini Helium today.",
+      "- **GCP Relevance:** HIGH — direct model launch.",
+      "",
+      "### [@r0ck3t23 (2026-12-24) — Mentions @Google in body](https://x.com/r0ck3t23/status/2135)",
+      "Word is @Google has a secret quota.",
+      "- **GCP Relevance:** HIGH — rumor.",
+      "",
+      "### Tools to try",
+      "- [ ] Try something",
+    ].join("\n"),
+  };
+  const entries = splitEntries(kb);
+  assert.strictEqual(entries.length, 2, "must parse both ### [@ entries and ignore ### Tools to try");
+  assert.strictEqual(entries[0].authorHandle, "GoogleDeepMind");
+  assert.strictEqual(entries[0].grade, "HIGH");
+  assert.strictEqual(entries[1].authorHandle, "r0ck3t23");
+  assert.ok(FIRST_PARTY_HANDLE.test(entries[0].header), "author header @GoogleDeepMind must match lane A");
+  assert.ok(!FIRST_PARTY_HANDLE.test(entries[1].header), "body mention of @Google must NOT turn @r0ck3t23 into lane A");
+});
+
+test("normalizeUrl strips access_token query param so sanitized Stratechery URLs match raw KB", () => {
+  const raw = "https://stratechery.com/2026/andy-jassy/?access_token=eyJhbGciOi.fake.jwt&utm_source=rss";
+  const clean = "https://stratechery.com/2026/andy-jassy/";
+  assert.strictEqual(normalizeUrl(raw), normalizeUrl(clean));
+  assert.ok(!normalizeUrl(raw).includes("access_token"));
+});
+
 if (failed > 0) {
   console.error(`\n${failed} test(s) FAILED, ${passed} passed.`);
 } else {
