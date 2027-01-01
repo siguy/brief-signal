@@ -21,6 +21,8 @@ const {
   parseArgs,
   targetDateFromLineup,
   isEmptyKb,
+  buildStage4aPayload,
+  buildStage4bPayload,
 } = require("./generate-briefing.js");
 
 // One complete, well-formed briefing copy: frontmatter -> body -> Sources line.
@@ -381,6 +383,83 @@ test("isEmptyKb does not fire on the word EMPTY appearing in an entry", () => {
   // prose mentioning an empty queue must not mark the whole source dead.
   const kb = "# KB\n\n---\n\n## Show (2026-08-09)\n- The status was EMPTY when they checked the queue.\n";
   assert.ok(!isEmptyKb(kb));
+});
+
+// --- PR 2C-2: Map-Reduce Stage 4a/4b payload builders + lineup card IDs ---
+
+test("lineupTask puts source cards on a bullet line and forbids T4 pricing/SKU claims", () => {
+  const task = lineupTask(45);
+  assert.ok(task.includes("- source cards:"), "must ask for bullet-line card IDs without breaking lineup-digest.js");
+  assert.ok(task.includes("T4"), "must explicitly restrict T4 rumor claims");
+  // Keep numbered heading shape clean for lineup-digest.js:46
+  assert.ok(task.includes("1. **{story title}**"));
+});
+
+test("buildStage4aPayload uses compact candidate cards (<=25 KB) instead of raw KB dumps", () => {
+  const liveKbs = [{
+    kind: "bookmarks",
+    label: "Bookmarks",
+    name: "bookmarks-knowledge-base-2026-12-27.md",
+    content: "# Bookmarks\n\n## Topic\n\n" +
+      Array.from({ length: 120 }, (_, i) =>
+        `### [@u${i} (2026-12-22) — Post ${i} about agents](https://x.com/u${i}/status/${i})\n` +
+        `Verbose body ${"filler ".repeat(40)} sentinel_${i}.\n- **GCP Relevance:** LOW — chatter.\n`
+      ).join("\n"),
+  }];
+  const { payload, cardsResult, usedFullKb } = buildStage4aPayload(liveKbs, {
+    today: "2026-12-27",
+    edition: 45,
+    emptySourceNote: "",
+    previousContext: "",
+    themeRegistryContext: "",
+    sellerPrioritiesContext: "",
+    fullKb: false,
+  });
+  assert.strictEqual(usedFullKb, false);
+  assert.ok(cardsResult.bytes <= 24576, `cards bytes ${cardsResult.bytes} > 24576`);
+  assert.ok(Buffer.byteLength(payload, "utf-8") <= 26000, "Stage 4a payload must stay compact");
+  assert.ok(!payload.includes("sentinel_119"), "raw unselected KB filler must NOT enter Stage 4a");
+});
+
+test("buildStage4bPayload filters to selected entries, strips access_token, and falls back when unmatched", () => {
+  const fakeTok = "eyJhbGciOiJFUzI1NiJ9.eyJlbnQiOnsidXJpIjpbImh0dHBzOi8vc3RyYXRlY2hlcnkuY29tLzIwMjYvamFzc3kvIl19fQ.sig";
+  const liveKbs = [{
+    kind: "podcasts",
+    label: "Podcasts",
+    name: "podcasts-knowledge-base-2026-12-27.md",
+    content: [
+      "# Podcasts",
+      '## Stratechery (2026-12-20) — "Andy Jassy Interview"',
+      `**Source:** [Stratechery (RSS)](https://stratechery.com/?access_token=${fakeTok}&p=21853)`,
+      "**Duration:** 40 min | **Editorial Signal:** HIGH",
+      '- "Selected quote from Jassy." — Andy Jassy (01:00)',
+      '## Unrelated Show (2026-12-20) — "Unrelated Topic"',
+      "**Source:** [Unrelated Show (YouTube)](https://www.youtube.com/watch?v=12345678901)",
+      "**Duration:** 40 min | **Editorial Signal:** LOW",
+      '- "UNSELECTED_MARKER_TEXT" — Nobody (02:00)',
+    ].join("\n"),
+  }];
+  const matched = buildStage4bPayload(liveKbs, [], "1. **AWS story**\n   - event: Andy Jassy on Stratechery\n", {
+    today: "2026-12-27",
+    edition: 45,
+    emptySourceNote: "",
+    previousContext: "",
+    lineupForDraft: "1. **AWS story**\n   - event: Andy Jassy on Stratechery\n",
+  });
+  assert.ok(matched.payload.includes("Selected quote from Jassy"));
+  assert.ok(!matched.payload.includes("UNSELECTED_MARKER_TEXT"));
+  assert.ok(!matched.payload.includes("access_token="), "Stage 4b must strip subscriber JWTs");
+  assert.strictEqual(matched.fellBackToFullKb, false);
+
+  const unmatched = buildStage4bPayload(liveKbs, [], "1. **Hand edited**\n   - event: Totally unknown item\n", {
+    today: "2026-12-27",
+    edition: 45,
+    emptySourceNote: "",
+    previousContext: "",
+    lineupForDraft: "1. **Hand edited**\n   - event: Totally unknown item\n",
+  });
+  assert.strictEqual(unmatched.fellBackToFullKb, true, "zero matched entries must fall back loudly rather than drafting blind");
+  assert.ok(!unmatched.payload.includes("access_token="), "even full-KB fallback must strip access_token=");
 });
 
 if (failed > 0) {

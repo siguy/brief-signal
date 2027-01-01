@@ -19,6 +19,9 @@ const {
   checkNaming,
   labelTimestamps,
   checkLength,
+  checkAccessTokens,
+  checkProvenance,
+  checkCounterSignal,
   readableWords,
   LENGTH_BUDGETS,
   MAX_ANGLE_BLOCKS,
@@ -430,6 +433,52 @@ test("checkLength is silent about sections that are absent", () => {
   // Presence is other checks' business; length must not double-report it.
   const r = checkLength("---\nt: x\n---\n\n## Our Play\n\nshort.\n");
   assert.deepStrictEqual(r.hard, []);
+});
+
+// --- PR 2C-2: access-token leak guard, sentence-scoped provenance, counter-signal ---
+
+test("checkAccessTokens hard-fails on any access_token= substring", () => {
+  assert.strictEqual(checkAccessTokens("Clean [link](https://stratechery.com/?p=21853)").hard.length, 0);
+  const res = checkAccessTokens("Leaked [link](https://stratechery.com/?access_token=eyJ.abc.def&p=21853)");
+  assert.strictEqual(res.hard.length, 1);
+  assert.match(res.hard[0], /access_token/i);
+});
+
+test("checkProvenance hard-fails on Edition #45 @r0ck3t23 sentence even with openai.com in the same story", () => {
+  const story = [
+    "## The Big Picture: Gated Access",
+    "",
+    "### The Frontier Ladder Pull",
+    "",
+    "The same week, [OpenAI launched Voyager (19 min read)](https://openai.com/index/voyager), giving early access to GPT-Ada.",
+    "",
+    "[@r0ck3t23 (1 min read)](https://x.com/r0ck3t23/status/2135963427377934672) spotted a Gemini 4 Neon 2 identifier on Agent Platform quotas, with unconfirmed word that it costs nearly 40% less per token than Opus 5.6 at $4/$20.",
+  ].join("\n");
+  const { hard } = checkProvenance(story);
+  assert.ok(hard.length >= 1, "T4 pricing/quota/rumor claim must HARD-fail even when T1 sits in another sentence of the same story");
+  assert.match(hard[0], /r0ck3t23/i);
+});
+
+test("checkProvenance passes when T1/T2 corroborates the SAME sentence", () => {
+  const md = "Per [Google Cloud](https://cloud.google.com/pricing) and [@random_user](https://x.com/random_user/status/1), Flash costs $1.50 per million tokens.";
+  const { hard } = checkProvenance(md);
+  assert.strictEqual(hard.length, 0);
+});
+
+test("checkProvenance warns (not hard) on benign T4 opinion/reaction links", () => {
+  const md = "[@some_pundit (1 min read)](https://x.com/some_pundit/status/1) called it a wild week for builders.";
+  const { hard, warn } = checkProvenance(md);
+  assert.strictEqual(hard.length, 0);
+  assert.strictEqual(warn.length, 1);
+});
+
+test("checkCounterSignal warns when Big Picture lacks 'where this read could be wrong' and passes when present", () => {
+  const missing = "## The Big Picture: Test\n\n### Story A\n\n**The read:** Stuff changed.\n";
+  assert.strictEqual(checkCounterSignal(missing).warn.length, 1);
+  assert.strictEqual(checkCounterSignal(missing).hard.length, 0);
+
+  const present = "## The Big Picture: Test\n\n### Story A\n\n**The read:** Stuff changed.\n\n**Where this read could be wrong:** If adoption stalls in Q2.\n";
+  assert.strictEqual(checkCounterSignal(present).warn.length, 0);
 });
 
 if (failed > 0) {
