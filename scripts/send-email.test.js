@@ -334,16 +334,56 @@ async function run() {
       }
     }
 
-    // 6. resolveSiteUrl defaults to briefsignal.ai and strips whitespace/multiple trailing slashes
-    assert.strictEqual(resolveSiteUrl({}), 'https://briefsignal.ai');
-    assert.strictEqual(resolveSiteUrl({ SITE_URL: '   ' }), 'https://briefsignal.ai');
+    // 6. resolveSiteUrl defaults to briefsignal.ai/gcp while keeping SITE_URL origin-only
+    assert.strictEqual(resolveSiteUrl({}), 'https://briefsignal.ai/gcp');
+    assert.strictEqual(resolveSiteUrl({ SITE_URL: '   ' }), 'https://briefsignal.ai/gcp');
     assert.strictEqual(
       resolveSiteUrl({ SITE_URL: '  https://siguy.github.io/brief-signal///  ' }),
       'https://siguy.github.io/brief-signal'
     );
+    assert.strictEqual(
+      resolveSiteUrl({ SITE_URL: 'https://briefsignal.ai', EDITION_PREFIX: '/gcp' }),
+      'https://briefsignal.ai/gcp'
+    );
+    assert.strictEqual(
+      resolveSiteUrl({ SITE_URL: 'https://briefsignal.ai/gcp' }),
+      'https://briefsignal.ai/gcp'
+    );
+    assert.strictEqual(resolveSiteUrl({ EDITION_PREFIX: '' }), 'https://briefsignal.ai');
     assert.strictEqual(SITE_URL, resolveSiteUrl(process.env));
-    if (!process.env.SITE_URL) {
-      assert.strictEqual(SITE_URL, 'https://briefsignal.ai');
+    if (!process.env.SITE_URL && !('EDITION_PREFIX' in process.env)) {
+      assert.strictEqual(SITE_URL, 'https://briefsignal.ai/gcp');
+    }
+
+    // 6b. Default main() targets /gcp/briefings/ and /gcp/audio/
+    {
+      const calledUrls = [];
+      let postedBody = null;
+      await main({
+        contentDir: tmpBriefings,
+        audioDir: tmpAudio,
+        siteUrl: resolveSiteUrl({}),
+        apiKey: 'test-key',
+        async fetchImpl(url, opts = {}) {
+          calledUrls.push(`${opts.method || 'GET'} ${url}`);
+          if (url.includes('/v1/emails?ordering=-creation_date')) {
+            return makeResponse({ results: [], next: null });
+          }
+          if (opts.method === 'POST' && url.endsWith('/v1/emails')) {
+            postedBody = JSON.parse(opts.body);
+            return makeResponse({ id: 'email_gcp_1' });
+          }
+          return makeResponse({}, 200);
+        },
+      });
+      assert.deepStrictEqual(calledUrls.slice(0, 2), [
+        'HEAD https://briefsignal.ai/gcp/briefings/2026-12-28/',
+        'HEAD https://briefsignal.ai/gcp/audio/2026-12-28.mp3',
+      ]);
+      assert.ok(
+        postedBody && postedBody.body.includes('href="https://briefsignal.ai/gcp/briefings/2026-12-28/"'),
+        'default email CTA href must point to /gcp/briefings/'
+      );
     }
 
     // 7. assertLivePublished and main() strip multiple trailing slashes on override URL
