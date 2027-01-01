@@ -397,6 +397,46 @@ class ModelConfigLoader(unittest.TestCase):
         self.assertNotIn('model="gemini-', src)
 
 
+class DeepDiveRankingAndFlags(unittest.TestCase):
+    """PR 2B: deterministic deep-dive ranking and optional grading flags."""
+
+    def test_ranks_marquee_and_launch_ahead_of_scan_order(self):
+        def mk(title, date, **extra):
+            ep = good_episode(1, "HIGH")
+            ep.update(episode_title=title, date=date, gcp_intelligence={"relevance": "MEDIUM"})
+            ep.update(extra)
+            return ep
+
+        eps = [
+            mk("Generic 1", "2026-12-26"),
+            mk("Generic 2", "2026-12-25"),
+            mk("Jensen Huang", "2026-12-22", marquee_guest=True, notable_quotes=[{}, {}, {}, {}]),
+            mk("HF CEO Launch", "2026-12-24", marquee_guest=True, primary_launch=True),
+            mk("Ignored Low", "2026-12-27", signal_rating="LOW", marquee_guest=True),
+        ]
+        ranked = rss.rank_deep_dive_candidates(eps)
+        self.assertEqual([e["episode_title"] for e in ranked[:2]], ["HF CEO Launch", "Jensen Huang"])
+        self.assertNotIn("Ignored Low", [e["episode_title"] for e in ranked])
+
+    def test_handles_missing_and_malformed_cached_flags(self):
+        eps = [
+            {"episode_title": "Beta", "date": "2026-12-20", "signal_rating": "HIGH", "marquee_guest": "yes"},
+            {"episode_title": "Alpha", "date": "2026-12-20", "signal_rating": "HIGH", "marquee_guest": None},
+        ]
+        ranked = rss.rank_deep_dive_candidates(eps)
+        self.assertEqual([e["episode_title"] for e in ranked], ["Alpha", "Beta"])
+
+    def test_format_episode_entry_emits_optional_flags_and_event_date(self):
+        ep = good_episode(1, "HIGH")
+        ep["marquee_guest"] = True
+        ep["primary_launch"] = True
+        ep["event_date"] = "2026-12-22"
+        md = rss.format_episode_entry(ep, None)
+        self.assertIn("**Editorial Signal:** HIGH", md)
+        self.assertIn("**Flags:** marquee_guest, primary_launch", md)
+        self.assertIn("**Event Date:** 2026-12-22", md)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)

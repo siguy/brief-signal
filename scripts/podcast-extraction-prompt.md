@@ -27,6 +27,9 @@ Return a single JSON object with this exact structure. No markdown fencing, no c
   "duration_min": 0,
   "signal_rating": "HIGH | MEDIUM | LOW",
   "signal_rating_reason": "string",
+  "marquee_guest": false,
+  "primary_launch": false,
+  "event_date": "YYYY-MM-DD or null",
   "notable_quotes": [
     {
       "speaker": "string",
@@ -82,13 +85,23 @@ Return a single JSON object with this exact structure. No markdown fencing, no c
 
 ## Signal Rating Criteria
 
-Rate the episode based on how useful it is for a GCP sales rep preparing for founder meetings.
+Grade **this episode independently** — you have no visibility into the rest of the week's run, so there is NO per-week quota or cap on `HIGH` ratings. Downstream ranking selects the top deep dives across the whole batch.
 
-- **HIGH** — Direct discussion of cloud infrastructure decisions, migration patterns, specific spend data, or buying criteria. Mentions of evaluating cloud providers, switching costs, or infrastructure architecture decisions. Maximum 3 episodes per weekly run get this rating — reserve it for genuinely actionable content.
-- **MEDIUM** — General AI/tech trends relevant to founder conversations. New funding rounds, product launches, hiring patterns, market shifts. A sales rep could reference this in a meeting but it doesn't directly connect to a cloud buying decision.
+Rate `signal_rating` (**Editorial Signal** — does this episode matter as market news?) independently from `gcp_intelligence.relevance` (**GCP Relevance** — does it discuss cloud buying/architecture?). A major CEO interview or frontier model launch is `Editorial Signal: HIGH` even when `GCP Relevance` is `MEDIUM`.
+
+- **HIGH** — Mark `HIGH` if **ANY** of these apply:
+  1. Direct discussion of cloud infrastructure decisions, migration patterns, specific spend data, or buying criteria.
+  2. **Marquee guest** (`marquee_guest: true`): CEO, CTO, Chief Scientist, or primary decision-maker at a frontier AI lab, chip/cloud/infra company, or flagship AI startup (e.g., Jensen Huang, Hugging Face CEO, Andy Jassy, Sam Altman, Dario Amodei, Sundar Pichai, Satya Nadella, Demis Hassabis).
+  3. **Primary launch / major event** (`primary_launch: true`): breaks or centers on a primary product/model launch, S-1/earnings/acquisition, major security breach/disclosure, or market-moving policy shift.
+  4. Major frontier/open-weight model benchmark breakthrough or pricing reset.
+- **MEDIUM** — Useful AI/tech trends, secondary commentary, funding chatter, or general builder discussions without a marquee guest, primary launch, or direct cloud buying decision.
 - **LOW** — Tangentially relevant. Entertainment-focused, historical deep dives, or topics far from cloud infrastructure and AI building. Still extract any quotes and signals present, but don't stretch.
 
-Provide a one-sentence `signal_rating_reason` explaining why you assigned that rating.
+Set:
+- `marquee_guest`: `true` or `false`
+- `primary_launch`: `true` or `false`
+- `event_date`: `"YYYY-MM-DD"` if the episode centers on a datable event/launch/disclosure, else `null`
+- `signal_rating_reason`: one concise sentence explaining why you assigned that rating.
 
 ---
 

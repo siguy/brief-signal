@@ -27,6 +27,8 @@ const {
   coverageReport,
   parseVtt,
   writeOutputs,
+  rankDeepDiveCandidates,
+  formatKnowledgeBase,
 } = require("./extract-podcasts.js");
 
 const ID = "L4SWQebqhek";
@@ -254,6 +256,66 @@ function fakeYtDlp(plan, calls = []) {
     assert.ok(readKb(dirs).includes("EMPTY"));
     writeOutputs({ extractions: [ep("AAA")], deepDives: {}, today: "2026-10-25", ...dirs });
     assert.ok(!readKb(dirs).includes("EMPTY") && readKb(dirs).includes("Episode AAA"));
+  });
+
+  // --- PR 2B: Stage 3 grading prompt + deterministic deep-dive ranking ---
+
+  await test("podcast-extraction-prompt.md has no artificial max-3 weekly cap", () => {
+    const prompt = fs.readFileSync(path.join(__dirname, "podcast-extraction-prompt.md"), "utf-8");
+    assert.ok(!/Maximum 3 episodes/i.test(prompt), "remove per-week HIGH cap from single-episode L1 prompt");
+    assert.ok(prompt.includes("marquee_guest"), "prompt must define marquee_guest");
+    assert.ok(prompt.includes("primary_launch"), "prompt must define primary_launch");
+    assert.ok(prompt.includes("event_date"), "prompt must define event_date");
+  });
+
+  await test("rankDeepDiveCandidates ranks marquee/launch episodes ahead of scan-order HIGH episodes", () => {
+    const mk = (id, title, date, extra = {}) => ({
+      ...ep(id, "HIGH"),
+      episode_title: title,
+      date,
+      gcp_intelligence: { relevance: "MEDIUM", relevance_reason: "context" },
+      notable_quotes: [{ quote: "q1" }, { quote: "q2" }],
+      intent_signals: [],
+      ...extra,
+    });
+    const list = [
+      mk("S01", "Generic Show 1", "2026-12-26"),
+      mk("S02", "Generic Show 2", "2026-12-25"),
+      mk("S03", "Generic Show 3", "2026-12-24"),
+      mk("JHS", "Jensen Huang on No Priors", "2026-12-22", { marquee_guest: true, notable_quotes: [{}, {}, {}, {}] }),
+      mk("HFC", "Hugging Face CEO on Hack", "2026-12-24", { marquee_guest: true, primary_launch: true }),
+      mk("LOW", "Ignored LOW", "2026-12-27", { signal_rating: "LOW", marquee_guest: true }),
+    ];
+    const ranked = rankDeepDiveCandidates(list);
+    assert.deepStrictEqual(ranked.slice(0, 2).map((x) => x.video_id), ["HFC", "JHS"]);
+    assert.ok(!ranked.some((x) => x.video_id === "LOW"), "LOW episodes must never enter deep dives");
+  });
+
+  await test("rankDeepDiveCandidates handles missing/malformed cached fields deterministically", () => {
+    const list = [
+      { ...ep("B1", "HIGH"), episode_title: "Beta", date: "2026-12-20", marquee_guest: "yes" },
+      { ...ep("A1", "HIGH"), episode_title: "Alpha", date: "2026-12-20", marquee_guest: null },
+    ];
+    const ranked = rankDeepDiveCandidates(list);
+    assert.deepStrictEqual(ranked.map((x) => x.video_id), ["A1", "B1"], "ties break by title asc");
+  });
+
+  await test("formatKnowledgeBase emits optional Flags without breaking Editorial Signal", () => {
+    const kb = formatKnowledgeBase(
+      [{
+        ...ep("JHS", "HIGH"),
+        episode_title: "Jensen Huang",
+        marquee_guest: true,
+        primary_launch: false,
+        event_date: "2026-12-22",
+      }],
+      {},
+      "2026-12-27"
+    );
+    assert.ok(kb.includes("**Editorial Signal:** HIGH"));
+    assert.ok(kb.includes("**Flags:** marquee_guest"));
+    assert.ok(!kb.includes("primary_launch"));
+    assert.ok(kb.includes("**Event Date:** 2026-12-22"));
   });
 
   console.log(`\n${passed} passed${process.exitCode ? ", some FAILED" : ""}`);
