@@ -120,8 +120,8 @@
     "rssUrl": "https://feeds.transistor.fm/acquired",
     "transcriptUrl": "https://www.acquired.fm/episodes/",
     "category": "Deep Dive",
-    "enabled": true,
-    "note": "Scrape transcript from acquired.fm — speaker-labeled, highest quality"
+    "enabled": false,
+    "note": "low-signal: not cited in 12 weeks (2026-10-12–2026-12-28). Long-form company deep dives publish infrequently and have not surfaced in briefings. Re-enable if an AI-infra episode lands (transcriptUrl kept on entry). Activity check not run (network blocked)."
   },
   {
     "name": "AI Daily Brief",
@@ -169,16 +169,16 @@
     "source": "youtube",
     "channelHandle": "@DwarkeshPatel",
     "category": "AI/Research",
-    "enabled": true,
-    "note": "Dwarkesh Patel. Long-form (90-300 min) interviews with frontier researchers at OpenAI, Anthropic, DeepMind. Clean podcast channel. The 2026-11-01 review flagged it as going dark from aggregator data alone; yt-dlp on 2026-11-01 showed uploads on Oct 22, 29 and 30 — it is active."
+    "enabled": false,
+    "note": "low-signal: not cited in 12 weeks (2026-10-12–2026-12-28). Confirmed active as of 2026-11-01 (uploads Oct 22/29/30), so this is a surfacing issue, not a dead feed \u2014 judgment call for Simon: frontier-research interviews may be too far from field-sales angles. Activity check not re-run (network blocked)."
   },
   {
     "name": "Training Data (Sequoia)",
     "source": "youtube",
     "channelHandle": "@SequoiaCapital",
     "category": "VC/Builder",
-    "enabled": true,
-    "note": "Sonya Huang + Pat Grady. Sequoia's AI partner show. Channel also hosts non-podcast Sequoia content (founder talks, demos) — the >20min duration filter plus podcast-format episodes (45-75 min) should isolate Training Data episodes. Monitor first run for noise."
+    "enabled": false,
+    "note": "low-signal + redundant: not cited in 12 weeks (2026-10-12–2026-12-28) and shares channel @SequoiaCapital with the 'Sequoia Capital' entry (added 2026-11-01, still enabled, on watch), so episodes are ingested there. Activity check not run (network blocked)."
   },
   {
     "name": "Google DeepMind: The Podcast",
@@ -209,8 +209,8 @@
     "source": "youtube",
     "channelHandle": "@MachineLearningStreetTalk",
     "category": "AI/Research",
-    "enabled": true,
-    "note": "Tim Scarfe + Keith Duggar. Most technically rigorous English-language AI podcast. Episodes 60-180 min. Covers interpretability, alignment, RL methods — where founders' future technical objections show up first."
+    "enabled": false,
+    "note": "low-signal: not cited in 12 weeks (2026-10-12–2026-12-28). Highly technical research content not surfacing in field-relevant briefings. Activity check not run (network blocked)."
   },
   {
     "name": "The MAD Podcast (Matt Turck)",
