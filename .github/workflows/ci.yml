@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Run test suite
+        run: npm test
+
+      - name: Smoke build (root domain)
+        run: npm run build
+        env:
+          BASE_PATH: ""
+          ENABLE_ANALYTICS: "0"
+
+      - name: Smoke build (GitHub Pages subpath)
+        run: npm run build
+        env:
+          BASE_PATH: /brief-signal
