@@ -8,7 +8,9 @@
  */
 
 const assert = require("assert");
-const { extractHeadings } = require("./critique-briefing.js");
+const fs = require("fs");
+const path = require("path");
+const { extractHeadings, extractRulesFromPrompt } = require("./critique-briefing.js");
 
 let passed = 0;
 let failed = 0;
@@ -73,6 +75,27 @@ test("extractHeadings skips ### sub-headings, enforces maxLines, and omits missi
     "First Cluster",
     "Second Cluster  [LOW]",
   ]);
+});
+
+// --- PR 2E: slim briefing-prompt.md ceiling & rule-extraction anchors ---
+
+test("briefing-prompt.md is slimmed under 16 KB and preserves all critique rule anchors", () => {
+  const promptPath = path.join(__dirname, "briefing-prompt.md");
+  const prompt = fs.readFileSync(promptPath, "utf-8");
+  const bytes = Buffer.byteLength(prompt, "utf-8");
+  assert.ok(bytes <= 16384, `briefing-prompt.md is ${bytes} bytes (must be <= 16384)`);
+  assert.ok(prompt.includes("T4"), "must include T4 provenance rule");
+  assert.ok(/Where this read could be wrong/i.test(prompt), "must require counter-signal line");
+
+  const rules = extractRulesFromPrompt(prompt);
+  for (const marker of [
+    "## Quality Checklist",
+    "**Source diversity",
+    "**Naming rules",
+    "**Partnership framing",
+  ]) {
+    assert.ok(rules.includes(marker), `extractRulesFromPrompt dropped "${marker}"`);
+  }
 });
 
 if (failed > 0) {
