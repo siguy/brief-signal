@@ -20,15 +20,32 @@ const GOOGLE_FORM_EDITION_ENTRY = 'entry.659640151';
 // Buttondown email subscribe — replace with your Buttondown username after signup
 const BUTTONDOWN_USERNAME = 'briefsignal';
 
+function resolveAnalyticsEnabled(env = process.env) {
+  if (env.ENABLE_ANALYTICS === '1') return true;
+  if (env.ENABLE_ANALYTICS === '0') return false;
+  const basePath = (env.BASE_PATH || '').replace(/\/+$/, '');
+  return env.VERCEL_ENV === 'production' || Boolean(basePath);
+}
+
+function resolveSiteUrl(env = process.env) {
+  const explicit = (env.SITE_URL || '').trim().replace(/\/+$/, '');
+  if (explicit) return explicit;
+  if (env.VERCEL_ENV === 'production' || env.VERCEL_ENV === 'preview') {
+    return 'https://briefsignal.ai';
+  }
+  return 'https://siguy.github.io/brief-signal';
+}
+
 // GoatCounter analytics snippet — public count endpoint, safe to ship in page source.
-// Injected only in production builds (BASE_PATH set) so local file:// dev views
-// never pollute the stats. Dashboard: https://briefsignal.goatcounter.com
-const ANALYTICS_SNIPPET = BASE_PATH
+// Injected only in production builds (VERCEL_ENV=production, BASE_PATH set, or
+// ENABLE_ANALYTICS=1) so local file:// dev and Vercel previews never pollute stats.
+// Dashboard: https://briefsignal.goatcounter.com
+const ANALYTICS_SNIPPET = resolveAnalyticsEnabled(process.env)
   ? '<script data-goatcounter="https://briefsignal.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>'
   : '';
 
-// Public address, used only in share tags: link scrapers need absolute URLs.
-const SITE_URL = 'https://siguy.github.io/brief-signal';
+// Public address, used in share tags and canonical links: scrapers need absolute URLs.
+const SITE_URL = resolveSiteUrl(process.env);
 
 // Default share image for every page (the picture shown when a link is pasted
 // into a chat or post). Source: scripts/share-image/share-image.html
@@ -67,7 +84,6 @@ function parseFrontmatter(raw) {
     // Strip it out of the markdown body and render it to HTML directly for the footer
     bodyStr = bodyStr.replace(sourceMatch[0], '');
     sources = renderMarkdown(sourceMatch[1]).replace(/<\/?p>/g, ''); // strip paragraph wrappers
-    sources = sources.replace(/href="\/archive"/g, `href="${BASE_PATH}/archive"`);
   }
   
   return { meta, body: bodyStr, sources };
@@ -85,12 +101,11 @@ function parseFrontmatter(raw) {
 const INTERNAL_LINKS = ['/model-pricing', '/sellers-edge', '/archive', '/subscribe'];
 
 function applyBasePath(html) {
-  if (!BASE_PATH) return html;
   let out = html;
   for (const target of INTERNAL_LINKS) {
     out = out.replace(
-      new RegExp(`href="${target}(/?)"`, 'g'),
-      `href="${BASE_PATH}${target}$1"`
+      new RegExp(`href="${target}/?"`, 'g'),
+      `href="${BASE_PATH}${target}/"`
     );
   }
   return out;
@@ -292,7 +307,7 @@ function build() {
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="refresh" content="0;url=${latestRedirect}" />
-  <link rel="canonical" href="${latestUrlAbs}" />
+  <link rel="canonical" href="${SITE_URL}/${latestUrlRel}" />
   <title>Brief Signal</title>
   <meta name="description" content="Weekly AI market intelligence for startup conversations" />
   <meta property="og:title" content="Brief Signal" />
@@ -481,4 +496,4 @@ function copyDir(src, dest) {
 
 if (require.main === module) build();
 
-module.exports = { referencedImages };
+module.exports = { referencedImages, resolveSiteUrl, resolveAnalyticsEnabled };

@@ -7,7 +7,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { referencedImages } = require('./build');
+const { referencedImages, resolveSiteUrl, resolveAnalyticsEnabled } = require('./build');
 
 let failed = 0;
 function test(name, fn) {
@@ -47,9 +47,34 @@ test('built site stays well under the 1 GB Pages limit', () => {
   assert.ok(mb < 500, `dist is ${mb.toFixed(0)} MB`);
 });
 
+test('resolveSiteUrl handles explicit override, Vercel envs, and Pages fallback', () => {
+  assert.strictEqual(resolveSiteUrl({}), 'https://siguy.github.io/brief-signal');
+  assert.strictEqual(resolveSiteUrl({ VERCEL_ENV: 'production' }), 'https://briefsignal.ai');
+  assert.strictEqual(resolveSiteUrl({ VERCEL_ENV: 'preview' }), 'https://briefsignal.ai');
+  assert.strictEqual(
+    resolveSiteUrl({ SITE_URL: '  https://staging.example.com///  ', VERCEL_ENV: 'production' }),
+    'https://staging.example.com'
+  );
+});
+
+test('resolveAnalyticsEnabled gates GoatCounter on production, BASE_PATH, or explicit flag', () => {
+  assert.strictEqual(resolveAnalyticsEnabled({}), false);
+  assert.strictEqual(resolveAnalyticsEnabled({ BASE_PATH: '/brief-signal' }), true);
+  assert.strictEqual(resolveAnalyticsEnabled({ VERCEL_ENV: 'production', BASE_PATH: '' }), true);
+  assert.strictEqual(resolveAnalyticsEnabled({ VERCEL_ENV: 'preview', BASE_PATH: '' }), false);
+  assert.strictEqual(resolveAnalyticsEnabled({ VERCEL_ENV: 'production', ENABLE_ANALYTICS: '0' }), false);
+  assert.strictEqual(resolveAnalyticsEnabled({ BASE_PATH: '', ENABLE_ANALYTICS: '1' }), true);
+});
+
 // Share tags: link scrapers need absolute URLs, and the homepage is a redirect
 // page built separately from template.html, so check every generated page.
-const SITE = 'https://siguy.github.io/brief-signal';
+const SITE = resolveSiteUrl(process.env);
+const BASE_PATH = (process.env.BASE_PATH || '').replace(/\/+$/, '');
+const LATEST_SLUG = fs.readdirSync(CONTENT)
+  .filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+  .sort()
+  .reverse()[0]
+  .replace(/\.md$/, '');
 const DIST_ROOT = path.join(__dirname, 'dist');
 const pages = fs.readdirSync(DIST_ROOT, { recursive: true })
   .filter(f => path.basename(f) === 'index.html');
@@ -87,6 +112,43 @@ test('share image ships in dist as a 1200x630 JPEG under 300 KB', () => {
   let i = 2;
   while (i < buf.length && !(buf[i + 1] >= 0xc0 && buf[i + 1] <= 0xc2)) i += 2 + buf.readUInt16BE(i + 2);
   assert.deepStrictEqual([buf.readUInt16BE(i + 7), buf.readUInt16BE(i + 5)], [1200, 630]);
+});
+
+test('index redirect carries absolute canonical URL without double base path', () => {
+  const html = fs.readFileSync(path.join(DIST_ROOT, 'index.html'), 'utf8');
+  assert.ok(
+    html.includes(`<link rel="canonical" href="${SITE}/briefings/${LATEST_SLUG}/" />`),
+    `expected absolute canonical for ${SITE}/briefings/${LATEST_SLUG}/`
+  );
+  assert.ok(!html.includes('/brief-signal/brief-signal/'), 'canonical must not double /brief-signal/');
+});
+
+test('navbar links use trailing slashes', () => {
+  const archiveHtml = fs.readFileSync(path.join(DIST_ROOT, 'archive', 'index.html'), 'utf8');
+  const navPrefix = BASE_PATH || '..';
+  for (const route of ['sellers-edge', 'model-pricing', 'archive', 'subscribe']) {
+    assert.ok(
+      archiveHtml.includes(`href="${navPrefix}/${route}/"`),
+      `missing trailing-slash nav link ${navPrefix}/${route}/`
+    );
+  }
+});
+
+test('briefing footer archive link uses trailing slash', () => {
+  const html = fs.readFileSync(path.join(DIST_ROOT, 'briefings', LATEST_SLUG, 'index.html'), 'utf8');
+  assert.ok(
+    html.includes(`href="${BASE_PATH}/archive/"`),
+    `missing trailing-slash footer link ${BASE_PATH}/archive/`
+  );
+});
+
+test('analytics script presence matches resolveAnalyticsEnabled', () => {
+  const archiveHtml = fs.readFileSync(path.join(DIST_ROOT, 'archive', 'index.html'), 'utf8');
+  assert.strictEqual(
+    archiveHtml.includes('briefsignal.goatcounter.com/count'),
+    resolveAnalyticsEnabled(process.env),
+    'GoatCounter presence mismatch'
+  );
 });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
