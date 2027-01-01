@@ -71,10 +71,15 @@ async function run() {
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-cache-test-"));
   const chunks = ["first chunk", "second chunk", "third chunk"];
 
-  // 1. Cache key is stable and depends on the text and voice.
+  // 1. Cache key is stable and depends on the text, voice, and model.
   assert.strictEqual(chunkCacheKey("a", "Fenrir"), chunkCacheKey("a", "Fenrir"));
   assert.notStrictEqual(chunkCacheKey("a", "Fenrir"), chunkCacheKey("b", "Fenrir"));
   assert.notStrictEqual(chunkCacheKey("a", "Fenrir"), chunkCacheKey("a", "Puck"));
+  assert.notStrictEqual(
+    chunkCacheKey("a", "Fenrir", "gemini-3.8-flash-tts"),
+    chunkCacheKey("a", "Fenrir", "gemini-4-flash-tts"),
+    "changing TTS model must bust the chunk cache key"
+  );
 
   // 2. Chunk 2 fails every attempt (calls 2-5): the run stops, chunk 1 is saved.
   const first = fakeSynth([2, 3, 4, 5]);
@@ -108,6 +113,23 @@ async function run() {
     log: quiet,
   });
   assert.strictEqual(edited.calls(), 1, "only the edited chunk is re-requested");
+
+  // 5b. Changing model parameter in synthesizeAll re-requests instead of reusing old model's chunk.
+  const modelChange = fakeSynth();
+  await synthesizeAll(modelChange, ["first chunk EDITED", "second chunk", "third chunk"], {
+    voiceName: "Fenrir",
+    model: "gemini-4-flash-tts",
+    cacheDir,
+    log: quiet,
+  });
+  assert.strictEqual(modelChange.calls(), 3, "new model must not reuse chunks cached under old model");
+
+  // 5c. No hardcoded TTS model literal remains in generate-audio.js or generate-audio-script.js.
+  for (const rel of ["generate-audio.js", "generate-audio-script.js", "extract-podcasts.js"]) {
+    const src = fs.readFileSync(path.join(__dirname, rel), "utf-8");
+    assert.ok(!/const MODEL = ["']gemini-/.test(src), `${rel} still hardcodes const MODEL = "gemini-..."`);
+    assert.ok(!/model\s*:\s*["']gemini-/.test(src), `${rel} still hardcodes model: "gemini-..."`);
+  }
 
   // 6. readWav walks RIFF chunks (extra LIST chunk before data) and rejects non-WAV.
   const wav = readWav(makeWav([1, -2, 3], { extraChunk: true }));

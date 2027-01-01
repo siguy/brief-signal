@@ -22,6 +22,7 @@ const fs = require("fs");
 const os = require("os");
 const crypto = require("crypto");
 const path = require("path");
+const { getModelConfig } = require("./models.js");
 
 const AUDIO_DIR = path.join(__dirname, "..", "content", "audio");
 // 3.8 Flash TTS takes up to 8,192 input tokens per request. A full ~1,150-word
@@ -34,13 +35,9 @@ const CALL_TIMEOUT_MS = 180000;
 const CHUNK_ATTEMPTS = 4;
 
 const DEFAULT_VOICE = "Fenrir";
-// Nov 2026: moved off gemini-2.5-pro-tts, which Google now lists as an
-// "earlier" model and which timed out on ~2/3 of requests. Before swapping,
-// Fenrir on 3.8 was measured against 2.5 Pro on the same script: median pitch
-// 136 Hz on both (the rejected 3.1 preview sat ~40 Hz higher). 3.8 has less
-// low end (24% vs 31-40% of energy below 250 Hz) and was ~2 dB quieter, which
-// the loudness pass below evens out. See CHANGELOG before changing again.
-const MODEL = "gemini-3.8-flash-tts";
+// Model resolved from config/models.json (MODEL_TTS overrides). Keep the
+// module-load constant env-stable for 2-arg chunkCacheKey callers/tests.
+const DEFAULT_MODEL = getModelConfig("tts").model;
 const LOCATION = "global";
 // Goes in speechMetadata.style, NOT in the text — the docs warn that
 // directions written into the text may be read aloud.
@@ -139,10 +136,10 @@ function cleanForTTS(text) {
  * changes (text, voice, model, style prompt), so an edited script never
  * reuses stale audio.
  */
-function chunkCacheKey(chunk, voiceName) {
+function chunkCacheKey(chunk, voiceName, model = DEFAULT_MODEL) {
   return crypto
     .createHash("sha256")
-    .update([MODEL, voiceName, VOICE_PROMPT, chunk].join("\n"))
+    .update([model, voiceName, VOICE_PROMPT, chunk].join("\n"))
     .digest("hex")
     .slice(0, 16);
 }
@@ -154,13 +151,13 @@ function chunkCacheKey(chunk, voiceName) {
  * speechConfig.voiceConfig.voice. Unary responses are a complete WAV file
  * (16-bit PCM, 24 kHz, mono) at candidates[0].content.parts[0].inlineData.
  */
-async function makeSynth(voiceName) {
+async function makeSynth(voiceName, model = DEFAULT_MODEL) {
   const auth = new GoogleAuth({ scopes: ["https://www.googleapis.com/auth/cloud-platform"] });
   const client = await auth.getClient();
   const project = await auth.getProjectId();
   const url =
     `https://aiplatform.googleapis.com/v1/projects/${project}/locations/${LOCATION}` +
-    `/publishers/google/models/${MODEL}:generateContent`;
+    `/publishers/google/models/${model}:generateContent`;
 
   return async function synth(text) {
     const res = await client.request({
@@ -188,14 +185,18 @@ async function makeSynth(voiceName) {
  * gets CHUNK_ATTEMPTS attempts; the first chunk that still fails stops the
  * run, keeping everything finished so far so a re-run resumes.
  */
-async function synthesizeAll(synth, chunks, { voiceName, cacheDir, log = console.log }) {
+async function synthesizeAll(
+  synth,
+  chunks,
+  { voiceName, model = DEFAULT_MODEL, cacheDir, log = console.log }
+) {
   fs.mkdirSync(cacheDir, { recursive: true });
   const buffers = [];
 
   for (let i = 0; i < chunks.length; i++) {
     const chunk = chunks[i];
     const label = `Chunk ${i + 1}/${chunks.length}`;
-    const cachePath = path.join(cacheDir, `${i}-${chunkCacheKey(chunk, voiceName)}.wav`);
+    const cachePath = path.join(cacheDir, `${i}-${chunkCacheKey(chunk, voiceName, model)}.wav`);
 
     if (fs.existsSync(cachePath)) {
       log(`  ${label}: cached, reusing`);
@@ -312,19 +313,21 @@ async function main() {
   }
 
   // 3. Clean and chunk the script
+  const ttsModel = getModelConfig("tts").model;
   const cleaned = cleanForTTS(script.content);
   const chunks = chunkText(cleaned);
   console.log(`Chunks: ${chunks.length}`);
-  console.log(`Voice: ${voiceName} (${MODEL})`);
+  console.log(`Voice: ${voiceName} (${ttsModel})`);
   console.log(`Prompt: "${VOICE_PROMPT}"`);
 
-  // 4. Synthesize each chunk via Gemini 3.8 Flash TTS. Finished chunks are saved
+  // 4. Synthesize each chunk via Gemini Flash TTS. Finished chunks are saved
   // to a cache folder, so a retry after a failure only pays for the chunks
   // that are still missing.
-  const synth = await makeSynth(voiceName);
+  const synth = await makeSynth(voiceName, ttsModel);
   const cacheDir = path.join(CACHE_ROOT, script.slug);
   const audioBuffers = await synthesizeAll(synth, chunks, {
     voiceName,
+    model: ttsModel,
     cacheDir,
   });
   // 5. Join the chunks and encode the MP3
@@ -335,7 +338,7 @@ async function main() {
   console.log(`\nAudio generated!`);
   console.log(`  File: ${mp3Path}`);
   console.log(`  Size: ${sizeMB} MB`);
-  console.log(`  Voice: ${voiceName} (${MODEL})`);
+  console.log(`  Voice: ${voiceName} (${ttsModel})`);
   console.log(`\nRun \`npm run build\` to include the audio player on the site.`);
 }
 

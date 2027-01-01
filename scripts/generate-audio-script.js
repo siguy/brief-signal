@@ -18,6 +18,7 @@ const { GoogleGenAI } = require("@google/genai");
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const { getModelConfig, thinkingConfigFor } = require("./models.js");
 
 const REPO_ROOT = path.join(__dirname, "..");
 const BRIEFINGS_DIR = path.join(REPO_ROOT, "content", "briefings");
@@ -143,15 +144,16 @@ async function main() {
     }
 
     // 5. Call Gemini
-    console.log("Calling Gemini to generate audio script...");
+    const audioScriptCfg = getModelConfig("audioScript");
+    console.log(`Calling Gemini (${audioScriptCfg.model}) to generate audio script...`);
     const ai = new GoogleGenAI({ apiKey });
 
     const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
+      model: audioScriptCfg.model,
       contents: `Convert this briefing into a spoken-word audio script:\n\n${briefing.content}`,
       config: {
         systemInstruction: systemPrompt,
-        thinkingConfig: { thinkingLevel: "HIGH" },
+        ...thinkingConfigFor(audioScriptCfg),
       },
     });
     const script = stripCodeFences(response.text);

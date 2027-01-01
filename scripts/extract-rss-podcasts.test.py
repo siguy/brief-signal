@@ -346,6 +346,57 @@ class FeedUrlAndAtomDates(unittest.TestCase):
         self.assertNotIn("rssUrl", the_info)
 
 
+class ModelConfigLoader(unittest.TestCase):
+    """PR 2A-2: stdlib model config loader reading config/models.json + .env."""
+
+    def test_loads_extract_roles_with_snake_case_thinking_level(self):
+        l1 = rss.load_model_config("extractL1", env={})
+        l2 = rss.load_model_config("extractL2", env={})
+        self.assertEqual(l1["model"], "gemini-3.8-flash")
+        self.assertEqual(l1["thinking_level"], "HIGH")
+        self.assertEqual(l2["model"], "gemini-3.8-flash")
+        self.assertEqual(l2["thinking_level"], "HIGH")
+
+    def test_env_overrides_config_and_thinking_level(self):
+        cfg = rss.load_model_config(
+            "extractL1",
+            env={"MODEL_EXTRACT_L1": "gemini-4-argon", "MODEL_EXTRACT_L1_THINKING": "MEDIUM"},
+        )
+        self.assertEqual(cfg["model"], "gemini-4-argon")
+        self.assertEqual(cfg["thinking_level"], "MEDIUM")
+
+    def test_empty_env_falls_back_to_default_and_invalid_thinking_raises(self):
+        cfg = rss.load_model_config("extractL1", env={"MODEL_EXTRACT_L1": ""})
+        self.assertEqual(cfg["model"], "gemini-3.8-flash")
+        with self.assertRaises(ValueError):
+            rss.load_model_config("extractL1", env={"MODEL_EXTRACT_L1_THINKING": "XHIGH"})
+        with self.assertRaises(ValueError):
+            rss.load_model_config("extractL1", env={"MODEL_EXTRACT_L1": "   "})
+
+    def test_dotenv_fallback_without_overriding_explicit_env(self):
+        dotenv_file = SCRATCH / "test.env"
+        dotenv_file.write_text(
+            "MODEL_EXTRACT_L1=gemini-from-dotenv\nMODEL_EXTRACT_L2=gemini-from-dotenv-2\n",
+            encoding="utf-8",
+        )
+        c1 = rss.load_model_config(
+            "extractL1",
+            env={"MODEL_EXTRACT_L1": "gemini-explicit"},
+            dotenv_path=dotenv_file,
+        )
+        c2 = rss.load_model_config("extractL2", env={}, dotenv_path=dotenv_file)
+        self.assertEqual(c1["model"], "gemini-explicit")
+        self.assertEqual(c2["model"], "gemini-from-dotenv-2")
+
+    def test_unknown_role_raises_key_error_or_value_error(self):
+        with self.assertRaises((KeyError, ValueError)):
+            rss.load_model_config("doesNotExist", env={})
+
+    def test_no_hardcoded_gemini_model_in_script(self):
+        src = SCRIPT.read_text(encoding="utf-8")
+        self.assertNotIn('model="gemini-', src)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)

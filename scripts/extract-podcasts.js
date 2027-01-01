@@ -15,6 +15,7 @@ const { GoogleGenAI } = require("@google/genai");
 const { execSync, execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { getModelConfig, thinkingConfigFor } = require("./models.js");
 
 const CONFIG_PATH = path.join(__dirname, "..", "config", "podcasts.json");
 const SKILLS_DIR = path.join(process.env.HOME, "skills");
@@ -336,13 +337,14 @@ Date: ${episode.upload_date || "unknown"}
 
 ${transcript}`;
 
+  const l1Cfg = getModelConfig("extractL1");
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: l1Cfg.model,
     contents: userMessage,
     config: {
       systemInstruction: systemPrompt,
       responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "HIGH" },
+      ...thinkingConfigFor(l1Cfg),
     },
   });
 
@@ -364,13 +366,14 @@ ${JSON.stringify(level1Data, null, 2)}
 
 ${transcript}`;
 
+  const l2Cfg = getModelConfig("extractL2");
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: l2Cfg.model,
     contents: userMessage,
     config: {
       systemInstruction: deepDivePrompt,
       responseMimeType: "application/json",
-      thinkingConfig: { thinkingLevel: "HIGH" },
+      ...thinkingConfigFor(l2Cfg),
     },
   });
 
@@ -646,8 +649,11 @@ async function main() {
 
   const today = getTodayDate();
   const dateAfter = getDateAfter();
+  const l1Cfg = getModelConfig("extractL1");
+  const l2Cfg = getModelConfig("extractL2");
   log(`=== Podcast Intelligence Extraction ===`);
   log(`Date: ${today}, looking back to: ${dateAfter}`);
+  log(`Models: L1=${l1Cfg.model} (${l1Cfg.thinkingLevel || "none"}), L2=${l2Cfg.model} (${l2Cfg.thinkingLevel || "none"})`);
 
   // Ensure directories exist
   fs.mkdirSync(EXTRACTIONS_DIR, { recursive: true });
