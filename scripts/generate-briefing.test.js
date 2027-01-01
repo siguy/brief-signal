@@ -21,6 +21,7 @@ const {
   parseArgs,
   targetDateFromLineup,
   isEmptyKb,
+  toKbRecord,
   buildStage4aPayload,
   buildStage4bPayload,
 } = require("./generate-briefing.js");
@@ -460,6 +461,19 @@ test("buildStage4bPayload filters to selected entries, strips access_token, and 
   });
   assert.strictEqual(unmatched.fellBackToFullKb, true, "zero matched entries must fall back loudly rather than drafting blind");
   assert.ok(!unmatched.payload.includes("access_token="), "even full-KB fallback must strip access_token=");
+});
+
+test("toKbRecord attaches KB_KINDS kind/label so buildStage4aPayload parses bookmarks instead of dropping them", () => {
+  const bm = toKbRecord(
+    "bookmarks-knowledge-base-2026-12-27.md",
+    "### [@steren](https://x.com/steren/status/2136111111111111111)\nCloud Run Sandboxes boot in ~500ms.\n"
+  );
+  assert.strictEqual(bm.kind, "bookmarks");
+  assert.ok(bm.label, "label must be populated from KB_KINDS");
+  assert.strictEqual(bm.empty, false);
+  const built = buildStage4aPayload([bm], { today: "2026-12-27", edition: 45 });
+  assert.strictEqual(built.cardsResult.allCards.length, 1, "bookmark entry must be parsed into a candidate card");
+  assert.strictEqual(built.cardsResult.allCards[0].source_kind, "bookmarks");
 });
 
 if (failed > 0) {

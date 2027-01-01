@@ -55,6 +55,11 @@ function findKnowledgeBaseFiles() {
   return KB_KINDS.map((k) => files.find((f) => f.startsWith(k.prefix))).filter(Boolean);
 }
 
+function toKbRecord(name, content) {
+  const meta = KB_KINDS.find((k) => name.startsWith(k.prefix)) || { kind: "unknown", label: name };
+  return { ...meta, name, content, empty: isEmptyKb(content) };
+}
+
 // `--from-lineup <file>` runs Stage 4b ONLY, expanding a lineup you have already
 // reviewed — and possibly edited by hand — into prose. This is the editorial
 // approval gate: the lineup IS the decision, the draft is only its execution.
@@ -469,7 +474,7 @@ async function main() {
   //    but the briefing must not imply it drew on an empty source.
   const kbRead = kbFiles.map((f) => {
     const content = fs.readFileSync(path.join(SKILLS_DIR, f), "utf-8");
-    return { name: f, content, empty: isEmptyKb(content) };
+    return toKbRecord(f, content);
   });
   const emptyKbs = kbRead.filter((k) => k.empty).map((k) => k.name);
   const liveKbs = kbRead.filter((k) => !k.empty);
@@ -777,6 +782,7 @@ module.exports = {
   parseArgs,
   targetDateFromLineup,
   isEmptyKb,
+  toKbRecord,
   buildStage4aPayload,
   buildStage4bPayload,
 };
