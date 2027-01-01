@@ -30,6 +30,7 @@ const fs = require("fs");
 const path = require("path");
 const { GoogleGenAI } = require("@google/genai");
 const { lint } = require("./lint-briefing.js");
+const { getModelConfig, thinkingConfigFor } = require("./models.js");
 
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
 const LOGS_DIR = path.join(__dirname, "logs");
@@ -105,7 +106,8 @@ async function main() {
     process.exit(0);
   }
 
-  log(`Repairing ${date}.md — ${failures.length} hard failure(s) to address...`);
+  const repairCfg = getModelConfig("repair");
+  log(`Repairing ${date}.md with ${repairCfg.model} — ${failures.length} hard failure(s) to address...`);
   const systemPrompt = fs.readFileSync(PROMPT_FILE, "utf-8");
 
   const userMessage = `Below is a drafted briefing that failed quality review, followed by the exact hard failures found. Fix ONLY these failures with the SMALLEST possible edits — do not restructure, re-select stories, rewrite passages that were not flagged, or change any URL that is not itself flagged. Preserve the frontmatter.
@@ -124,11 +126,11 @@ ${original}`;
 
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: repairCfg.model,
     contents: userMessage,
     config: {
       systemInstruction: systemPrompt,
-      thinkingConfig: { thinkingLevel: "HIGH" },
+      ...thinkingConfigFor(repairCfg),
     },
   });
 

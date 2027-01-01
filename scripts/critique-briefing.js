@@ -25,6 +25,7 @@ const { GoogleGenAI } = require("@google/genai");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { getModelConfig, thinkingConfigFor } = require("./models.js");
 
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
 const PROMPT_PATH = path.join(__dirname, "briefing-prompt.md");
@@ -230,12 +231,13 @@ ${kbIndex || "(no knowledge-base files found — skip the coverage check)"}
 
 ${briefing}`;
 
-  console.log(`Critiquing ${path.basename(briefingPath)}...`);
+  const critiqueCfg = getModelConfig("critique");
+  console.log(`Critiquing ${path.basename(briefingPath)} (${critiqueCfg.model})...`);
   const ai = new GoogleGenAI({ apiKey });
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: critiqueCfg.model,
     contents: userMessage,
-    config: { systemInstruction, thinkingConfig: { thinkingLevel: "HIGH" } },
+    config: { systemInstruction, ...thinkingConfigFor(critiqueCfg) },
   });
 
   let raw = response.text;

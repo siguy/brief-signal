@@ -16,6 +16,7 @@ const path = require("path");
 // hardcoded in three places in this file alone, so adding a source meant three
 // edits and missing one meant the file was filtered in but never selected.
 const { KB_KINDS } = require("./signal-digest.js");
+const { getModelConfig, thinkingConfigFor } = require("./models.js");
 
 const SKILLS_DIR = path.join(process.env.HOME, "skills");
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
@@ -527,13 +528,14 @@ async function main() {
     console.log(`  Target: ${targetName} (Edition #${edition})`);
   } else {
     try {
-      console.log(`\nStage 4a: planning story lineup for Edition #${edition}...`);
+      const stage4aCfg = getModelConfig("stage4a");
+      console.log(`\nStage 4a: planning story lineup for Edition #${edition} (${stage4aCfg.model})...`);
       const lineupResp = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: stage4aCfg.model,
         contents: kbAndContext,
         config: {
           systemInstruction: `${systemPrompt}\n\n${lineupTask(edition)}`,
-          thinkingConfig: { thinkingLevel: "HIGH" },
+          ...thinkingConfigFor(stage4aCfg),
         },
       });
       const rawLineup = lineupResp.text || "";
@@ -590,17 +592,18 @@ ${lineup ? `You already planned this story lineup for this edition. Expand it in
 
 ${kbContent}${emptySourceNote}${previousContext}`;
 
-  console.log(`\nStage 4b: drafting Edition #${edition} (gemini-3.8-flash)...`);
+  const stage4bCfg = getModelConfig("stage4b");
+  console.log(`\nStage 4b: drafting Edition #${edition} (${stage4bCfg.model})...`);
   const gcpPlaybook = readGcpPlaybook();
   const stage4bSystem = gcpPlaybook
     ? `${systemPrompt}\n\n## GCP Playbook (ground truth for "Our Play" and "Where the GCP opportunity is" — only claims from this playbook or the week's KBs may appear in product positioning)\n\n${gcpPlaybook}`
     : systemPrompt;
   const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
+    model: stage4bCfg.model,
     contents: userMessage,
     config: {
       systemInstruction: stage4bSystem,
-      thinkingConfig: { thinkingLevel: "HIGH" },
+      ...thinkingConfigFor(stage4bCfg),
     },
   });
   let text = response.text;

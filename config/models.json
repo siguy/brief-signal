@@ -1,0 +1,12 @@
+{
+  "roles": {
+    "stage4a": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_STAGE4A" },
+    "stage4b": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_STAGE4B" },
+    "critique": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_CRITIQUE" },
+    "repair": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_REPAIR" },
+    "audioScript": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_AUDIO_SCRIPT" },
+    "extractL1": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_EXTRACT_L1" },
+    "extractL2": { "model": "gemini-3.8-flash", "thinkingLevel": "HIGH", "env": "MODEL_EXTRACT_L2" },
+    "tts": { "model": "gemini-3.8-flash-tts", "thinkingLevel": null, "env": "MODEL_TTS" }
+  }
+}
