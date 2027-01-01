@@ -515,10 +515,19 @@ fi  # end: draft-only checks (skipped under LINEUP_GATE)
 # ---------------------------------------------------------------------------
 log "--- Stage 5: Committing and opening PR ---"
 
+if [ "$LINEUP_GATE" != "1" ]; then
+  if node scripts/update-themes.js >> "$LOG_FILE" 2>&1; then
+    log "Updated content/themes.md ledger from edition frontmatter."
+  else
+    log "WARN: themes.md auto-update failed; continuing without updating registry."
+  fi
+fi
+
 git add content/briefings/
 if [ "$LINEUP_GATE" = "1" ]; then
   git commit -m "Add lineup for review: ${MONDAY_DATE}"
 else
+  git add content/themes.md
   git commit -m "Add briefing: ${MONDAY_DATE}"
 fi
 git push -u origin "$BRANCH"

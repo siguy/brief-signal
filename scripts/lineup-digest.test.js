@@ -125,7 +125,7 @@ test("render folds the full registry into a collapsed details block", () => {
   });
   assert.match(out, /<details>/);
   assert.match(out, /Full proposed registry/);
-  assert.match(out, /copy `content\/briefings\/drafts\/2026-08-10-themes-proposed\.md`/);
+  assert.match(out, /--promote content\/briefings\/drafts\/2026-08-10-themes-proposed\.md/);
 });
 
 test("render omits the registry section when no themes file exists", () => {
