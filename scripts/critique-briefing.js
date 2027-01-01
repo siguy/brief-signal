@@ -88,6 +88,7 @@ function extractHeadings(text, maxLines) {
       const title = lines[i].replace(/^##\s+/, "").trim();
       const window = lines.slice(i + 1, i + 6).join(" ");
       const sig =
+        window.match(/Editorial Signal:\**\s*(HIGH|MEDIUM|LOW)/i) ||
         window.match(/Signal Rating:\**\s*(HIGH|MEDIUM|LOW)/i) ||
         window.match(/GCP Relevance:\**\s*(HIGH|MEDIUM|LOW)/i);
       out.push(sig ? `${title}  [${sig[1].toUpperCase()}]` : title);
@@ -274,7 +275,11 @@ ${briefing}`;
   process.exit(0);
 }
 
-main().catch((err) => {
-  console.error("Fatal error:", err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error("Fatal error:", err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = { extractHeadings, extractRulesFromPrompt, stripJsonFences };

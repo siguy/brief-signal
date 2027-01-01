@@ -143,6 +143,35 @@ test("activePriorities keeps a file with no Expires line", () => {
   assert.strictEqual(activePriorities("1. **Security**", "2030-01-01"), "1. **Security**");
 });
 
+test("activePriorities parses mid-line Review by date in top header block", () => {
+  const text =
+    "# Seller Priorities — Q4 2026\n\n" +
+    "Set: 2026-10-26. Review by: 2027-01-05 (start of Q1).\n\n" +
+    "## Priorities\n1. **Security**";
+  assert.strictEqual(activePriorities(text, "2027-01-04"), text);
+  assert.strictEqual(activePriorities(text, "2027-01-05"), "");
+  assert.strictEqual(activePriorities(text, "2027-02-01"), "");
+});
+
+test("activePriorities parses mid-line Expires date in top header block", () => {
+  const text = "# Q4\n\nSet: 2026-10-26. Expires: 2027-01-05.\n\n## Priorities\n1. **Security**";
+  assert.strictEqual(activePriorities(text, "2027-01-04"), text);
+  assert.strictEqual(activePriorities(text, "2027-01-05"), "");
+});
+
+test("activePriorities prefers Expires over Review by when both appear in header", () => {
+  const text = "# Q4\nReview by: 2027-01-01. Expires: 2027-02-01.\n\n## Priorities\n1. **Security**";
+  assert.strictEqual(activePriorities(text, "2027-01-15"), text);
+  assert.strictEqual(activePriorities(text, "2027-02-01"), "");
+});
+
+test("activePriorities ignores Expires / Review by in body prose and HTML comments", () => {
+  const text =
+    "# Q4\n<!-- Example: Expires: 2020-01-01 -->\n\n" +
+    "## Priorities\n1. **Contracts**: note Expires: 2020-01-01 and Review by: 2020-01-01.\n";
+  assert.strictEqual(activePriorities(text, "2027-01-05"), text);
+});
+
 test("lineupTask asks for per-story priority fit and an honest coverage report", () => {
   const task = lineupTask(36);
   assert.ok(task.includes("priority fit:"), "missing per-story 'priority fit' field");

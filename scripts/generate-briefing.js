@@ -164,7 +164,10 @@ const PRIORITIES_PATH = path.join(__dirname, "..", "content", "seller-priorities
 // On or after that date it is ignored with a warning: stale guidance steering
 // selection silently is worse than none. Returns "" when the text is past expiry.
 function activePriorities(text, today) {
-  const m = text.match(/^Expires:\s*(\d{4}-\d{2}-\d{2})/m);
+  const header = text.replace(/<!--[\s\S]*?-->/g, "").split(/^##\s/m)[0];
+  const m =
+    header.match(/\bExpires:\s*(\d{4}-\d{2}-\d{2})\b/i) ||
+    header.match(/\bReview by:\s*(\d{4}-\d{2}-\d{2})\b/i);
   if (m && today >= m[1]) {
     console.warn(`WARN: seller priorities expired ${m[1]} — the lineup will run WITHOUT them. Set next quarter's in ${PRIORITIES_PATH}.`);
     return "";

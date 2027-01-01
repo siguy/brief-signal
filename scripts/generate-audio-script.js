@@ -17,32 +17,81 @@
 const { GoogleGenAI } = require("@google/genai");
 const fs = require("fs");
 const path = require("path");
-const { execSync } = require("child_process");
+const { execFileSync } = require("child_process");
 
-const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
-const AUDIO_DIR = path.join(__dirname, "..", "content", "audio");
+const REPO_ROOT = path.join(__dirname, "..");
+const BRIEFINGS_DIR = path.join(REPO_ROOT, "content", "briefings");
+const AUDIO_DIR = path.join(REPO_ROOT, "content", "audio");
 const PROMPT_PATH = path.join(__dirname, "audio-script-prompt.md");
 
-function getLatestBriefing() {
-  if (!fs.existsSync(BRIEFINGS_DIR)) {
-    console.error("ERROR: No briefings directory found.");
-    process.exit(1);
+function defaultRunGit(args, opts = {}) {
+  return execFileSync("git", args, { cwd: REPO_ROOT, ...opts });
+}
+
+function getLatestBriefing(briefingsDir = BRIEFINGS_DIR) {
+  if (!fs.existsSync(briefingsDir)) {
+    throw new Error(`No briefings directory found at ${briefingsDir}.`);
   }
   const files = fs
-    .readdirSync(BRIEFINGS_DIR)
+    .readdirSync(briefingsDir)
     .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
     .sort()
     .reverse();
 
   if (files.length === 0) {
-    console.error("ERROR: No briefing files found.");
-    process.exit(1);
+    throw new Error(`No briefing files found in ${briefingsDir}.`);
   }
   return {
     name: files[0],
     slug: files[0].replace(".md", ""),
-    content: fs.readFileSync(path.join(BRIEFINGS_DIR, files[0]), "utf-8"),
+    content: fs.readFileSync(path.join(briefingsDir, files[0]), "utf-8"),
   };
+}
+
+function latestBriefingSlugFromTree(names) {
+  const files = names
+    .map((entry) => path.posix.basename(entry.trim()))
+    .filter((f) => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+    .sort()
+    .reverse();
+  return files.length > 0 ? files[0].replace(".md", "") : null;
+}
+
+function scriptExistsOnRef(slug, ref = "origin/main", runGit = defaultRunGit) {
+  try {
+    runGit(["cat-file", "-e", `${ref}:content/audio/${slug}-script.md`], {
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function checkoutBase(runGit = defaultRunGit) {
+  try {
+    runGit(["checkout", "main"], { stdio: ["inherit", "inherit", "ignore"] });
+  } catch {
+    runGit(["checkout", "--detach", "origin/main"], { stdio: "inherit" });
+  }
+}
+
+function preparePrBranch(runGit = defaultRunGit) {
+  runGit(["fetch", "origin", "main"], { stdio: "inherit" });
+  const treeOut = runGit(
+    ["ls-tree", "--name-only", "origin/main", "content/briefings/"],
+    { encoding: "utf-8" }
+  );
+  const slug = latestBriefingSlugFromTree(String(treeOut).split(/\r?\n/));
+  if (!slug) {
+    throw new Error("No dated briefing files found on origin/main.");
+  }
+  const branch = `audio/${slug}`;
+  if (scriptExistsOnRef(slug, "origin/main", runGit)) {
+    return { branch, slug, createdBranch: false, alreadyExistsOnRef: true };
+  }
+  runGit(["checkout", "-b", branch, "origin/main"], { stdio: "inherit" });
+  return { branch, slug, createdBranch: true, alreadyExistsOnRef: false };
 }
 
 function stripCodeFences(text) {
@@ -65,99 +114,137 @@ async function main() {
   }
   const systemPrompt = fs.readFileSync(PROMPT_PATH, "utf-8");
 
-  // 2. Get latest briefing
-  const briefing = getLatestBriefing();
-  console.log(`Latest briefing: ${briefing.name}`);
-
-  // 3. Check if audio script already exists
-  const scriptPath = path.join(AUDIO_DIR, `${briefing.slug}-script.md`);
-  if (fs.existsSync(scriptPath)) {
-    console.log(`WARN: Audio script already exists at ${scriptPath}`);
-    console.log("Delete it first if you want to regenerate.");
-    process.exit(0);
-  }
-
-  // 4. Call Gemini
-  console.log("Calling Gemini to generate audio script...");
-  const ai = new GoogleGenAI({ apiKey });
-
-  const response = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents: `Convert this briefing into a spoken-word audio script:\n\n${briefing.content}`,
-    config: {
-      systemInstruction: systemPrompt,
-      thinkingConfig: { thinkingLevel: "HIGH" },
-    },
-  });
-  let script = stripCodeFences(response.text);
-
-  // 5. Save script
-  if (!fs.existsSync(AUDIO_DIR)) {
-    fs.mkdirSync(AUDIO_DIR, { recursive: true });
-  }
-  fs.writeFileSync(scriptPath, script, "utf-8");
-
-  const wordCount = script.split(/\s+/).length;
-  console.log(`\nAudio script generated!`);
-  console.log(`  Words: ${wordCount}`);
-  console.log(`  Est. duration: ~${Math.round(wordCount / 150)} minutes`);
-  console.log(`  Output: ${scriptPath}`);
-
-  // 6. Optionally create branch and open PR
+  // 2. In --pr mode, fetch origin/main and cut audio/<slug> BEFORE reading the
+  //    briefing, checking script existence, or calling Gemini.
+  let branch = null;
+  let createdBranch = false;
   if (openPR) {
-    const branch = `audio/${briefing.slug}`;
-    console.log(`\nCreating branch ${branch} and opening PR...`);
+    const prep = preparePrBranch();
+    branch = prep.branch;
+    createdBranch = prep.createdBranch;
+    if (prep.alreadyExistsOnRef) {
+      console.log(`WARN: Audio script already exists on origin/main for ${prep.slug}.`);
+      console.log("Delete it on main first if you want to regenerate.");
+      return;
+    }
+  }
 
-    try {
-      execSync(`git checkout -b ${branch}`, { stdio: "inherit" });
-      execSync(`git add ${scriptPath}`, { stdio: "inherit" });
-      execSync(
-        `git commit -m "Add audio script for ${briefing.slug}"`,
-        { stdio: "inherit" }
-      );
-      execSync(`git push -u origin ${branch}`, { stdio: "inherit" });
+  try {
+    // 3. Get latest briefing (from freshly cut origin/main in --pr mode)
+    const briefing = getLatestBriefing();
+    console.log(`Latest briefing: ${briefing.name}`);
 
-      const prBody = [
-        `## Audio Script — ${briefing.slug}`,
-        "",
-        `Generated from briefing: \`${briefing.name}\``,
-        `Word count: ${wordCount} (~${Math.round(wordCount / 150)} min audio)`,
-        "",
-        "### Review checklist",
-        "- [ ] Read through script for natural spoken flow",
-        "- [ ] Check tone (warm colleague, not podcast host)",
-        "- [ ] Verify no URLs or visual references leaked through",
-        "- [ ] Edit any awkward phrasing",
-        "",
-        "After merging, run `npm run audio:generate` to create the MP3.",
-      ].join("\n");
+    // 4. Check if audio script already exists locally
+    const scriptPath = path.join(AUDIO_DIR, `${briefing.slug}-script.md`);
+    if (fs.existsSync(scriptPath)) {
+      console.log(`WARN: Audio script already exists at ${scriptPath}`);
+      console.log("Delete it first if you want to regenerate.");
+      return;
+    }
 
-      // Write the body to a temp file and pass it via --body-file. The body
-      // contains backticks (e.g. `npm run audio:generate`); interpolating it
-      // into a shell string would make /bin/sh command-substitute them. A
-      // file hands gh the literal text with zero shell parsing.
-      const bodyFile = path.join(AUDIO_DIR, `.pr-body-${briefing.slug}.tmp.md`);
-      fs.writeFileSync(bodyFile, prBody);
+    // 5. Call Gemini
+    console.log("Calling Gemini to generate audio script...");
+    const ai = new GoogleGenAI({ apiKey });
+
+    const response = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents: `Convert this briefing into a spoken-word audio script:\n\n${briefing.content}`,
+      config: {
+        systemInstruction: systemPrompt,
+        thinkingConfig: { thinkingLevel: "HIGH" },
+      },
+    });
+    const script = stripCodeFences(response.text);
+
+    // 6. Save script
+    if (!fs.existsSync(AUDIO_DIR)) {
+      fs.mkdirSync(AUDIO_DIR, { recursive: true });
+    }
+    fs.writeFileSync(scriptPath, script, "utf-8");
+
+    const wordCount = script.split(/\s+/).length;
+    console.log(`\nAudio script generated!`);
+    console.log(`  Words: ${wordCount}`);
+    console.log(`  Est. duration: ~${Math.round(wordCount / 150)} minutes`);
+    console.log(`  Output: ${scriptPath}`);
+
+    // 7. Optionally commit, push, and open PR
+    if (openPR) {
+      console.log(`\nCommitting on ${branch} and opening PR...`);
+      let committed = false;
       try {
-        execSync(
-          `gh pr create --title "Audio: ${briefing.slug}" --body-file "${bodyFile}"`,
+        defaultRunGit(["add", scriptPath], { stdio: "inherit" });
+        defaultRunGit(
+          ["commit", "-m", `Add audio script for ${briefing.slug}`],
           { stdio: "inherit" }
         );
-      } finally {
-        fs.rmSync(bodyFile, { force: true });
-      }
+        committed = true;
+        defaultRunGit(["push", "-u", "origin", branch], { stdio: "inherit" });
 
-      execSync("git checkout main", { stdio: "inherit" });
-      console.log("PR created. Returning to main.");
-    } catch (err) {
-      console.error("ERROR creating PR:", err.message);
-      execSync("git checkout main", { stdio: "inherit" });
-      process.exit(1);
+        const prBody = [
+          `## Audio Script — ${briefing.slug}`,
+          "",
+          `Generated from briefing: \`${briefing.name}\``,
+          `Word count: ${wordCount} (~${Math.round(wordCount / 150)} min audio)`,
+          "",
+          "### Review checklist",
+          "- [ ] Read through script for natural spoken flow",
+          "- [ ] Check tone (warm colleague, not podcast host)",
+          "- [ ] Verify no URLs or visual references leaked through",
+          "- [ ] Edit any awkward phrasing",
+          "",
+          "Generate the MP3 on this branch (`npm run audio:generate`), commit + push it here, then merge.",
+        ].join("\n");
+
+        const bodyFile = path.join(AUDIO_DIR, `.pr-body-${briefing.slug}.tmp.md`);
+        fs.writeFileSync(bodyFile, prBody);
+        try {
+          execFileSync(
+            "gh",
+            [
+              "pr",
+              "create",
+              "--title",
+              `Audio: ${briefing.slug}`,
+              "--body-file",
+              bodyFile,
+            ],
+            { cwd: REPO_ROOT, stdio: "inherit" }
+          );
+        } finally {
+          fs.rmSync(bodyFile, { force: true });
+        }
+        console.log("PR created. Returning to base.");
+      } catch (err) {
+        if (committed) {
+          console.error(
+            `Recovery: branch "${branch}" already has the commit. Push manually with:\n` +
+              `  git push -u origin ${branch}\n` +
+              `Then open: https://github.com/siguy/brief-signal/pull/new/${branch}`
+          );
+        }
+        throw err;
+      }
+    }
+  } finally {
+    if (createdBranch) {
+      checkoutBase();
     }
   }
 }
 
-main().catch((err) => {
-  console.error("Fatal error:", err.message || err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error("Fatal error:", err.message || err);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  latestBriefingSlugFromTree,
+  scriptExistsOnRef,
+  checkoutBase,
+  preparePrBranch,
+  getLatestBriefing,
+  stripCodeFences,
+};
