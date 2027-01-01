@@ -19,6 +19,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { classifySourceTier, loadSourceTiers } = require("./build-candidate-cards.js");
 
 const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
 const LOG_FILE = path.join(__dirname, "logs", "lint-briefing.log");
@@ -532,6 +533,80 @@ function checkLength(md) {
   return { hard, warn };
 }
 
+// --- provenance, access tokens, and counter-signal -------------------------
+
+function checkAccessTokens(md) {
+  const hard = [];
+  if (/access_token=/i.test(String(md || ""))) {
+    hard.push("Subscriber access_token= query parameter leaked into briefing markdown — strip JWT before shipping.");
+  }
+  return { hard, warn: [] };
+}
+
+const PROVENANCE_RISK_CLAIM_RE =
+  /(\$\d+(?:\.\d+)?|\d+%\s*(?:less|cheaper|lower|more|faster)|\bquotas?\b|\bskus?\b|\bunconfirmed\b|\brumou?rs?\b|\bword is\b|\bspotted\b)/i;
+
+function splitSentences(md) {
+  // Strip frontmatter and split paragraphs into sentences without breaking URLs
+  // or decimal numbers (e.g. "4.1", "$1.50").
+  const body = String(md || "").replace(/^---\n[\s\S]*?\n---\n/, "");
+  const out = [];
+  for (const line of body.split(/\n+/)) {
+    const trimmed = line.trim();
+    if (!trimmed || /^!\[/.test(trimmed) || /^#+\s/.test(trimmed)) continue;
+    const parts = trimmed.split(/(?<=[.!?])\s+(?=[A-Z\["@*])/);
+    for (const p of parts) {
+      if (p.trim()) out.push(p.trim());
+    }
+  }
+  return out;
+}
+
+function checkProvenance(md, tiers = loadSourceTiers()) {
+  const hard = [];
+  const warn = [];
+  for (const sentence of splitSentences(md)) {
+    const links = extractLinks(sentence).filter((l) => /^https?:\/\//.test(l.url));
+    if (!links.length) continue;
+
+    const classified = links.map((l) => {
+      const hm = l.url.match(/^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]+)\//i);
+      const authorHandle = hm ? hm[1] : null;
+      const tier = classifySourceTier({ kind: "bookmarks", authorHandle, url: l.url, urls: [l.url] }, tiers);
+      return { ...l, authorHandle, tier };
+    });
+
+    const t4s = classified.filter((c) => c.tier === "T4");
+    if (!t4s.length) continue;
+    // Corroboration is strictly SAME-SENTENCE — never story-wide.
+    const corroborated = classified.some((c) => c.tier === "T1" || c.tier === "T2");
+    if (corroborated) continue;
+
+    const label = t4s.map((t) => (t.authorHandle ? `@${t.authorHandle}` : t.url)).join(", ");
+    if (PROVENANCE_RISK_CLAIM_RE.test(sentence)) {
+      hard.push(
+        `Unverified T4 source (${label}) used for pricing/SKU/quota/rumor claim with no T1/T2 corroboration in the same sentence: "${sentence.slice(0, 140)}..."`
+      );
+    } else {
+      warn.push(`T4 source (${label}) cited without T1/T2 corroboration — verify it is commentary only, not a factual claim.`);
+    }
+  }
+  return { hard, warn };
+}
+
+const COUNTER_SIGNAL_RE =
+  /where (?:this|the) read could be wrong|what could break this|strongest counter[- ]signal|risk to this read|caveat:/i;
+
+function checkCounterSignal(md) {
+  const warn = [];
+  for (const s of bigPictureStories(md)) {
+    if (!COUNTER_SIGNAL_RE.test(s.body)) {
+      warn.push(`Story "${s.title}" lacks an explicit counter-signal ("Where this read could be wrong:").`);
+    }
+  }
+  return { hard: [], warn };
+}
+
 // --- main ------------------------------------------------------------------
 
 
@@ -539,6 +614,9 @@ function lint(md) {
   const checks = [
     ["urls", checkUrls],
     ["link-syntax", checkLinkSyntax],
+    ["access-tokens", checkAccessTokens],
+    ["provenance", checkProvenance],
+    ["counter-signal", checkCounterSignal],
     ["tldr", checkTldrHooks],
     ["angle-blocks", checkAngleBlocks],
     ["source-overlap", checkSourceOverlap],
@@ -606,6 +684,9 @@ module.exports = {
   checkImages,
   checkCrossEditionLead,
   checkLength,
+  checkAccessTokens,
+  checkProvenance,
+  checkCounterSignal,
   readableWords,
   LENGTH_BUDGETS,
   MAX_ANGLE_BLOCKS,

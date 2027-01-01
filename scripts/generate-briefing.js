@@ -17,12 +17,16 @@ const path = require("path");
 // edits and missing one meant the file was filtered in but never selected.
 const { KB_KINDS } = require("./signal-digest.js");
 const { getModelConfig, thinkingConfigFor } = require("./models.js");
+const { buildCandidateCards, selectFullEntriesForLineup, stripAccessTokens } = require("./build-candidate-cards.js");
 
-const SKILLS_DIR = path.join(process.env.HOME, "skills");
-const BRIEFINGS_DIR = path.join(__dirname, "..", "content", "briefings");
-const PROMPT_PATH = path.join(__dirname, "briefing-prompt.md");
+const SKILLS_DIR = process.env.SKILLS_DIR || path.join(process.env.HOME, "skills");
+const BRIEFINGS_DIR = process.env.BRIEFINGS_DIR || path.join(__dirname, "..", "content", "briefings");
+const OUTPUT_DIR = process.env.OUTPUT_DIR || BRIEFINGS_DIR;
+const PROMPT_PATH = process.env.PROMPT_PATH || path.join(__dirname, "briefing-prompt.md");
 const THEMES_PATH = path.join(__dirname, "..", "content", "themes.md");
-const MAX_AGE_DAYS = 14;
+const LOGS_DIR = path.join(__dirname, "logs");
+const MAX_AGE_DAYS = Number(process.env.KB_MAX_AGE_DAYS) || 14;
+const KB_DATE_SUFFIX = process.env.KB_DATE_SUFFIX || "";
 
 // Newest file of each kind within the freshness window.
 //
@@ -31,6 +35,11 @@ const MAX_AGE_DAYS = 14;
 // the only one whose entire justification is "this must get noticed". Last
 // position in a ~136k-token prompt is the worst place for recall.
 function findKnowledgeBaseFiles() {
+  if (KB_DATE_SUFFIX) {
+    return KB_KINDS.map((k) => `${k.prefix}${KB_DATE_SUFFIX}.md`).filter((f) =>
+      fs.existsSync(path.join(SKILLS_DIR, f))
+    );
+  }
   const cutoff = Date.now() - MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
   const files = fs
     .readdirSync(SKILLS_DIR)
@@ -57,8 +66,75 @@ function findKnowledgeBaseFiles() {
 // flags make a stop/resume loop — `npm run lineup`, read it, edit it, then
 // `npm run redraft -- <file>`. Without the stop, 4b expands the lineup moments
 // after 4a writes it and the review necessarily happens after the fact.
+function buildStage4aPayload(
+  liveKbs,
+  { today, edition, emptySourceNote = "", previousContext = "", themeRegistryContext = "", sellerPrioritiesContext = "", fullKb = false } = {}
+) {
+  const rawKbContent = liveKbs
+    .map((k) => `## Source: ${k.name}\n\n${stripAccessTokens(k.content)}`)
+    .join("\n\n---\n\n");
+  if (fullKb) {
+    return {
+      payload: `Today is ${today}. Edition #${edition}.\n\n## Knowledge Base Content\n\n${rawKbContent}${emptySourceNote}${previousContext}${themeRegistryContext}${sellerPrioritiesContext}`,
+      cardsResult: null,
+      usedFullKb: true,
+    };
+  }
+  const cardsResult = buildCandidateCards(liveKbs);
+  const cardsBlock =
+    `## Candidate Cards (Map-Reduce JSON — ${cardsResult.omitted_summary.included}/${cardsResult.omitted_summary.total_raw} items, ${cardsResult.bytes} bytes; T1=official, T2=podcast/analyst, T3=linked/builder, T4=unverified X)\n\n` +
+    "```json\n" +
+    JSON.stringify(cardsResult.compact) +
+    "\n```";
+  return {
+    payload: `Today is ${today}. Edition #${edition}.\n\n${cardsBlock}${emptySourceNote}${previousContext}${themeRegistryContext}${sellerPrioritiesContext}`,
+    cardsResult,
+    usedFullKb: false,
+  };
+}
+
+function buildStage4bPayload(
+  liveKbs,
+  cards,
+  lineupForDraft,
+  { today, edition, emptySourceNote = "", previousContext = "", fullKb = false } = {}
+) {
+  const rawKbContent = liveKbs
+    .map((k) => `## Source: ${k.name}\n\n${stripAccessTokens(k.content)}`)
+    .join("\n\n---\n\n");
+  let kbSection = rawKbContent;
+  let fellBackToFullKb = false;
+  let selection = null;
+  if (!fullKb && lineupForDraft && lineupForDraft.trim()) {
+    selection = selectFullEntriesForLineup(liveKbs, cards, lineupForDraft);
+    if (selection.matchedCount === 0) {
+      console.warn("WARN: Stage 4b selective loader matched 0 KB entries — falling back to sanitized full KBs.");
+      fellBackToFullKb = true;
+    } else {
+      if (selection.unmatchedRefs.length) {
+        console.warn(`WARN: Stage 4b unmatched lineup refs: ${selection.unmatchedRefs.join(", ")}`);
+      }
+      kbSection = selection.selectedMarkdown;
+    }
+  } else if (!fullKb) {
+    fellBackToFullKb = true;
+  }
+  const lineupBlock = lineupForDraft
+    ? `You already planned this story lineup for this edition. Expand it into the full briefing, following the template and all rules exactly. Keep the selection and merges from the lineup unless a rule forces a change.\n\n## Approved Story Lineup\n\n${lineupForDraft}\n\n`
+    : "";
+  const payload =
+    `Today is ${today}. This is Edition #${edition}.\n\n${lineupBlock}` +
+    `Generate a complete weekly briefing using the knowledge base content below. Follow the template and all rules from your system instructions exactly.\n\n` +
+    `## Knowledge Base Content\n\n${kbSection}${emptySourceNote}${previousContext}`;
+  return { payload, selection, fellBackToFullKb };
+}
+
 function parseArgs(argv) {
-  const args = { fromLineup: null, lineupOnly: argv.includes("--lineup-only") };
+  const args = {
+    fromLineup: null,
+    lineupOnly: argv.includes("--lineup-only"),
+    fullKb: argv.includes("--full-kb"),
+  };
   const i = argv.indexOf("--from-lineup");
   if (i !== -1) {
     const value = argv[i + 1];
@@ -260,7 +336,10 @@ For each story:
    - seller play: {one line, or "context-only — no angle"}
    - priority fit: {the Seller Priorities label(s) this story serves, or "none"}
    - advances: {the Theme Registry arc this story moves forward, by name} OR NEW THREAD — candidate theme? {a name, or "one-off, no arc"}
-   - braids in: {2-3 bookmark citations from the X KB this story weaves in alongside its podcast anchors. EXACT FORMAT, comma-separated: \`@handle (what it carries)\` — e.g. \`@steren (Cloud Run Sandboxes at ~500ms cold start), @dair_ai (WikiSkill — the persistent wiki carries most of the gain)\`. The @handle is REQUIRED and must come from the bookmarks KB. Never a podcast or show name (those are this story's anchors, cited in the body). Never a markdown link. Never a read time or date in the parenthetical — it must say what the bookmark carries. If nothing in the KB fits, write exactly: none available in KB}
+   - source cards: {[id1], [id2] — exact card IDs from the Candidate Cards JSON}
+   - braids in: {2-3 bookmark citations from the X KB this story weaves in alongside its podcast anchors. EXACT FORMAT, comma-separated: \`@handle (what it carries)\` — e.g. \`@steren (Cloud Run Sandboxes at ~500ms cold start), @dair_ai (WikiSkill — the persistent wiki carries most of the gain)\`. The @handle is required and must come from the bookmarks KB. Never a podcast or show name (those are this story's anchors, cited in the body). Never a markdown link. Never a read time or date in the parenthetical — it must say what the bookmark carries. If nothing in the KB fits, write exactly: none available in KB}
+
+**Provenance rule (T1–T4):** NEVER pick a **T4** card (unverified bare X account with no external primary link) to support pricing, quota, SKU, unannounced-product, or benchmark claims. T4 is commentary/reaction only unless a T1 or T2 card states the same fact.
 
 **Why the lead beats the runner-up:** {one line}
 
@@ -435,7 +514,8 @@ async function main() {
     process.exit(1);
   }
   const targetName = `${targetDate}.md`;
-  const outputPath = path.join(BRIEFINGS_DIR, targetName);
+  const outputPath = path.join(OUTPUT_DIR, targetName);
+  const draftsDir = path.join(OUTPUT_DIR, "drafts");
 
   // A redraft regenerates an edition that already exists, so that edition must be
   // EXCLUDED from "previous briefing" context — otherwise the model is told not to
@@ -498,7 +578,29 @@ async function main() {
     : "";
 
   const ai = new GoogleGenAI({ apiKey });
-  const kbAndContext = `Today is ${today}. Edition #${edition}.\n\n## Knowledge Base Content\n\n${kbContent}${emptySourceNote}${previousContext}${themeRegistryContext}${sellerPrioritiesContext}`;
+  const stage4aBuilt = buildStage4aPayload(liveKbs, {
+    today,
+    edition,
+    emptySourceNote,
+    previousContext,
+    themeRegistryContext,
+    sellerPrioritiesContext,
+    fullKb: args.fullKb,
+  });
+  const kbAndContext = stage4aBuilt.payload;
+  const cardsPath = path.join(LOGS_DIR, `${targetDate}-cards.json`);
+  let cardsFor4b = [];
+  if (args.fullKb) {
+    console.warn("WARN: --full-kb enabled — bypassing Map-Reduce candidate cards.");
+  } else if (stage4aBuilt.cardsResult) {
+    cardsFor4b = stage4aBuilt.cardsResult.cards;
+    // Save cards ONLY to gitignored scripts/logs/ (never content/briefings/drafts/).
+    fs.mkdirSync(LOGS_DIR, { recursive: true });
+    fs.writeFileSync(cardsPath, JSON.stringify(stage4aBuilt.cardsResult.compact, null, 2), "utf-8");
+    console.log(
+      `Stage 4a candidate cards: ${stage4aBuilt.cardsResult.omitted_summary.included}/${stage4aBuilt.cardsResult.omitted_summary.total_raw} (${stage4aBuilt.cardsResult.bytes} bytes) -> scripts/logs/${targetDate}-cards.json`
+    );
+  }
 
   // 5. Stage 4a — story lineup (planning pass). Runs the Lead-Story Doctrine as
   //    an explicit selection step and drops a lineup file in drafts/ so the PR
@@ -541,10 +643,9 @@ async function main() {
       const rawLineup = lineupResp.text || "";
       lineup = stripLineupFences(rawLineup);
       lineupForDraft = stripRegistryFooter(lineup);
-      const draftsDir = path.join(BRIEFINGS_DIR, "drafts");
       if (!fs.existsSync(draftsDir)) fs.mkdirSync(draftsDir, { recursive: true });
       fs.writeFileSync(path.join(draftsDir, `${targetDate}-lineup.md`), lineup, "utf-8");
-      console.log(`  Lineup saved: content/briefings/drafts/${targetDate}-lineup.md`);
+      console.log(`  Lineup saved: ${path.relative(path.join(__dirname, ".."), path.join(draftsDir, `${targetDate}-lineup.md`))}`);
 
       if (themeRegistry) {
         const proposedThemes = extractProposedThemes(rawLineup);
@@ -583,14 +684,24 @@ async function main() {
     return;
   }
 
-  // 6. Stage 4b — draft the briefing, expanding the approved lineup.
-  const userMessage = `Today is ${today}. This is Edition #${edition}.
-
-${lineup ? `You already planned this story lineup for this edition. Expand it into the full briefing, following the template and all rules exactly. Keep the selection and merges from the lineup unless a rule forces a change.\n\n## Approved Story Lineup\n\n${lineupForDraft}\n\n` : ""}Generate a complete weekly briefing using the knowledge base content below. Follow the template and all rules from your system instructions exactly.
-
-## Knowledge Base Content
-
-${kbContent}${emptySourceNote}${previousContext}`;
+  // 6. Stage 4b — draft the briefing, expanding the approved lineup using only
+  //    selected (sanitized) full KB entries. Rebuild cards if absent on redraft.
+  if (!args.fullKb && cardsFor4b.length === 0) {
+    cardsFor4b = buildCandidateCards(liveKbs).allCards;
+  }
+  const stage4bBuilt = buildStage4bPayload(liveKbs, cardsFor4b, lineupForDraft, {
+    today,
+    edition,
+    emptySourceNote,
+    previousContext,
+    fullKb: args.fullKb,
+  });
+  if (stage4bBuilt.selection) {
+    console.log(
+      `Stage 4b selected KB: ${stage4bBuilt.selection.matchedCount} entries (${stage4bBuilt.selection.selectedBytes} bytes of ${stage4bBuilt.selection.rawBytes} raw)`
+    );
+  }
+  const userMessage = stage4bBuilt.payload;
 
   const stage4bCfg = getModelConfig("stage4b");
   console.log(`\nStage 4b: drafting Edition #${edition} (${stage4bCfg.model})...`);
@@ -613,15 +724,14 @@ ${kbContent}${emptySourceNote}${previousContext}`;
   text = truncateRepetition(text);
 
   // 8. Save briefing (outputPath computed above, guarded against clobbering)
-  if (!fs.existsSync(BRIEFINGS_DIR)) {
-    fs.mkdirSync(BRIEFINGS_DIR, { recursive: true });
+  if (!fs.existsSync(OUTPUT_DIR)) {
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
   }
   // A redraft deliberately replaces an existing edition, so keep the version it
   // replaces. Without this the only copy of what the pipeline originally produced
   // is lost — which is exactly how the evidence for the Edition #24 post-mortem
   // disappeared when Stage 4 was re-run over its own output.
   if (redraft && fs.existsSync(outputPath)) {
-    const draftsDir = path.join(BRIEFINGS_DIR, "drafts");
     if (!fs.existsSync(draftsDir)) fs.mkdirSync(draftsDir, { recursive: true });
     let n = 1;
     let backupPath;
@@ -667,4 +777,6 @@ module.exports = {
   parseArgs,
   targetDateFromLineup,
   isEmptyKb,
+  buildStage4aPayload,
+  buildStage4bPayload,
 };
