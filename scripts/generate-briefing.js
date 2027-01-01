@@ -23,6 +23,7 @@ const SKILLS_DIR = process.env.SKILLS_DIR || path.join(process.env.HOME, "skills
 const BRIEFINGS_DIR = process.env.BRIEFINGS_DIR || path.join(__dirname, "..", "content", "briefings");
 const OUTPUT_DIR = process.env.OUTPUT_DIR || BRIEFINGS_DIR;
 const PROMPT_PATH = process.env.PROMPT_PATH || path.join(__dirname, "briefing-prompt.md");
+const EXAMPLES_PATH = process.env.EXAMPLES_PATH || path.join(__dirname, "briefing-examples.md");
 const THEMES_PATH = path.join(__dirname, "..", "content", "themes.md");
 const LOGS_DIR = path.join(__dirname, "logs");
 const MAX_AGE_DAYS = Number(process.env.KB_MAX_AGE_DAYS) || 14;
@@ -711,9 +712,17 @@ async function main() {
   const stage4bCfg = getModelConfig("stage4b");
   console.log(`\nStage 4b: drafting Edition #${edition} (${stage4bCfg.model})...`);
   const gcpPlaybook = readGcpPlaybook();
-  const stage4bSystem = gcpPlaybook
-    ? `${systemPrompt}\n\n## GCP Playbook (ground truth for "Our Play" and "Where the GCP opportunity is" — only claims from this playbook or the week's KBs may appear in product positioning)\n\n${gcpPlaybook}`
-    : systemPrompt;
+  const goldenExamples = fs.existsSync(EXAMPLES_PATH)
+    ? fs.readFileSync(EXAMPLES_PATH, "utf-8")
+    : "";
+  const stage4bParts = [systemPrompt];
+  if (goldenExamples) stage4bParts.push(goldenExamples);
+  if (gcpPlaybook) {
+    stage4bParts.push(
+      `## GCP Playbook (ground truth for "Our Play" and "Where the GCP opportunity is" — only claims from this playbook or the week's KBs may appear in product positioning)\n\n${gcpPlaybook}`
+    );
+  }
+  const stage4bSystem = stage4bParts.join("\n\n");
   const response = await ai.models.generateContent({
     model: stage4bCfg.model,
     contents: userMessage,
