@@ -8,7 +8,12 @@ const path = require('path');
 
 const CONTENT_DIR = path.join(__dirname, '..', 'content', 'briefings');
 const AUDIO_DIR = path.join(__dirname, '..', 'content', 'audio');
-const SITE_URL = 'https://siguy.github.io/brief-signal';
+function resolveSiteUrl(env = process.env) {
+  const explicit = (env.SITE_URL || '').trim().replace(/\/+$/, '');
+  return explicit || 'https://briefsignal.ai';
+}
+
+const SITE_URL = resolveSiteUrl(process.env);
 const BUTTONDOWN_API_ORIGIN = 'https://api.buttondown.com';
 const BUTTONDOWN_API_BASE = `${BUTTONDOWN_API_ORIGIN}/v1/`;
 const MAX_PAGES = 20;
@@ -91,7 +96,7 @@ async function checkUrlLive(url, fetchImpl) {
 }
 
 async function assertLivePublished(slug, { siteUrl = SITE_URL, fetchImpl = fetch } = {}) {
-  const base = siteUrl.replace(/\/$/, '');
+  const base = siteUrl.replace(/\/+$/, '');
   await checkUrlLive(`${base}/briefings/${slug}/`, fetchImpl);
   await checkUrlLive(`${base}/audio/${slug}.mp3`, fetchImpl);
 }
@@ -233,7 +238,7 @@ async function alreadySent(briefing, { apiKey, fetchImpl = fetch, maxPages = MAX
 
 async function main({ contentDir = CONTENT_DIR, audioDir = AUDIO_DIR, siteUrl = SITE_URL, apiKey, fetchImpl = fetch } = {}) {
   const briefing = getLatestBriefing(contentDir);
-  const briefingUrl = `${siteUrl.replace(/\/$/, '')}/briefings/${briefing.slug}/`;
+  const briefingUrl = `${siteUrl.replace(/\/+$/, '')}/briefings/${briefing.slug}/`;
 
   console.log(`Latest briefing: ${briefing.title} (${briefing.slug})`);
 
@@ -292,4 +297,6 @@ module.exports = {
   alreadySent,
   main,
   MAX_PAGES,
+  SITE_URL,
+  resolveSiteUrl,
 };
