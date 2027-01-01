@@ -36,6 +36,17 @@ function resolveSiteUrl(env = process.env) {
   return 'https://siguy.github.io/brief-signal';
 }
 
+function resolveEditionPrefix(env = process.env) {
+  if (Object.prototype.hasOwnProperty.call(env, 'EDITION_PREFIX')) {
+    const raw = String(env.EDITION_PREFIX || '').trim().replace(/^\/+|\/+$/g, '');
+    return raw ? `/${raw}` : '';
+  }
+  if (env.VERCEL_ENV === 'production' || env.VERCEL_ENV === 'preview') {
+    return '/gcp';
+  }
+  return '';
+}
+
 // GoatCounter analytics snippet — public count endpoint, safe to ship in page source.
 // Injected only in production builds (VERCEL_ENV=production, BASE_PATH set, or
 // ENABLE_ANALYTICS=1) so local file:// dev and Vercel previews never pollute stats.
@@ -46,6 +57,12 @@ const ANALYTICS_SNIPPET = resolveAnalyticsEnabled(process.env)
 
 // Public address, used in share tags and canonical links: scrapers need absolute URLs.
 const SITE_URL = resolveSiteUrl(process.env);
+const EDITION_PREFIX = resolveEditionPrefix(process.env);
+const ROUTE_PREFIX = `${BASE_PATH}${EDITION_PREFIX}`;
+const PUBLIC_BASE_URL = `${SITE_URL}${EDITION_PREFIX}`;
+const OUTPUT_DIR = EDITION_PREFIX
+  ? path.join(DIST_DIR, EDITION_PREFIX.replace(/^\/+/, ''))
+  : DIST_DIR;
 
 // Default share image for every page (the picture shown when a link is pasted
 // into a chat or post). Source: scripts/share-image/share-image.html
@@ -105,7 +122,7 @@ function applyBasePath(html) {
   for (const target of INTERNAL_LINKS) {
     out = out.replace(
       new RegExp(`href="${target}/?"`, 'g'),
-      `href="${BASE_PATH}${target}/"`
+      `href="${ROUTE_PREFIX}${target}/"`
     );
   }
   return out;
@@ -179,16 +196,16 @@ function loadBriefings() {
 // use the absolute prefix. For local dev (no BASE_PATH), use a relative path
 // so file:// URLs work without a server.
 function getBase(depth) {
-  if (BASE_PATH) return BASE_PATH;
+  if (ROUTE_PREFIX) return ROUTE_PREFIX;
   if (depth <= 0) return '.';
   return Array(depth).fill('..').join('/');
 }
 
 function render(template, vars) {
   let html = template;
-  vars.base = vars.base || BASE_PATH;
+  vars.base = vars.base || ROUTE_PREFIX;
   html = html.replaceAll('{{analytics}}', ANALYTICS_SNIPPET);
-  html = html.replaceAll('{{site_url}}', SITE_URL);
+  html = html.replaceAll('{{site_url}}', PUBLIC_BASE_URL);
   html = html.replaceAll('{{share_image_tags}}', SHARE_IMAGE_TAGS);
   for (const [key, val] of Object.entries(vars)) {
     html = html.replaceAll(`{{${key}}}`, val || '');
@@ -209,10 +226,15 @@ function build() {
     fs.rmSync(DIST_DIR, { recursive: true });
   }
   ensureDir(DIST_DIR);
+  ensureDir(OUTPUT_DIR);
 
-  // Copy static files
+  // Copy static files (keep root share-image.jpg at DIST_DIR and also copy into
+  // OUTPUT_DIR so edition-prefixed absolute assets like /gcp/style.css exist).
   if (fs.existsSync(STATIC_DIR)) {
     copyDir(STATIC_DIR, DIST_DIR);
+    if (OUTPUT_DIR !== DIST_DIR) {
+      copyDir(STATIC_DIR, OUTPUT_DIR);
+    }
   }
 
   if (briefings.length === 0) {
@@ -224,14 +246,14 @@ function build() {
       feedback_cta: '',
       content: '<article><h1>Coming Soon</h1><p>The first briefing is on its way.</p></article>',
     });
-    fs.writeFileSync(path.join(DIST_DIR, 'index.html'), html);
+    fs.writeFileSync(path.join(OUTPUT_DIR, 'index.html'), html);
     console.log('Built empty site (no briefings yet)');
     return;
   }
 
   // Build individual briefing pages
   for (const b of briefings) {
-    const briefingDir = path.join(DIST_DIR, 'briefings', b.slug);
+    const briefingDir = path.join(OUTPUT_DIR, 'briefings', b.slug);
     ensureDir(briefingDir);
 
     // Copy only the images this briefing references. Copying the whole
@@ -243,7 +265,7 @@ function build() {
     const audioSrc = getAudioPath(b.slug);
     let audioPlayer = '';
     if (audioSrc) {
-      const distAudioDir = path.join(DIST_DIR, 'audio');
+      const distAudioDir = path.join(OUTPUT_DIR, 'audio');
       ensureDir(distAudioDir);
       const audioFilename = `${b.slug}.mp3`;
       fs.copyFileSync(audioSrc, path.join(distAudioDir, audioFilename));
@@ -300,31 +322,31 @@ function build() {
   // share tags because many link scrapers do not follow a meta refresh.
   const latest = briefings[0];
   const latestUrlRel = `briefings/${latest.slug}/`;
-  const latestUrlAbs = `${BASE_PATH}/briefings/${latest.slug}/`;
-  const latestRedirect = BASE_PATH ? latestUrlAbs : latestUrlRel;
+  const latestUrlAbs = `${ROUTE_PREFIX}/briefings/${latest.slug}/`;
+  const latestRedirect = ROUTE_PREFIX ? latestUrlAbs : latestUrlRel;
   const indexRedirect = `<!doctype html>
 <html>
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="refresh" content="0;url=${latestRedirect}" />
-  <link rel="canonical" href="${SITE_URL}/${latestUrlRel}" />
+  <link rel="canonical" href="${PUBLIC_BASE_URL}/${latestUrlRel}" />
   <title>Brief Signal</title>
   <meta name="description" content="Weekly AI market intelligence for startup conversations" />
   <meta property="og:title" content="Brief Signal" />
   <meta property="og:description" content="Weekly AI market intelligence for startup conversations" />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="${SITE_URL}/" />
+  <meta property="og:url" content="${PUBLIC_BASE_URL}/" />
   ${SHARE_IMAGE_TAGS}
 </head>
 <body>
   <p>Redirecting to <a href="${latestRedirect}">the latest briefing</a>...</p>
 </body>
 </html>`;
-  fs.writeFileSync(path.join(DIST_DIR, 'index.html'), indexRedirect);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'index.html'), indexRedirect);
 
   // Build archive page
-  ensureDir(path.join(DIST_DIR, 'archive'));
-  const archiveBase = BASE_PATH ? `${BASE_PATH}/briefings` : '../briefings';
+  ensureDir(path.join(OUTPUT_DIR, 'archive'));
+  const archiveBase = ROUTE_PREFIX ? `${ROUTE_PREFIX}/briefings` : '../briefings';
   const archiveItems = briefings.map(b =>
     `<li><a href="${archiveBase}/${b.slug}/"><span class="archive-date">${b.date || b.slug}</span><br><span class="archive-title">${b.title || b.slug}</span></a></li>`
   ).join('\n');
@@ -342,10 +364,10 @@ function build() {
     base: getBase(1), // dist/archive/ → 1 level deep
     content: archiveContent,
   });
-  fs.writeFileSync(path.join(DIST_DIR, 'archive', 'index.html'), archivePage);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'archive', 'index.html'), archivePage);
 
   // Build subscribe page
-  ensureDir(path.join(DIST_DIR, 'subscribe'));
+  ensureDir(path.join(OUTPUT_DIR, 'subscribe'));
   const subscribeBase = getBase(1); // dist/subscribe/ → 1 level deep
   const formAction = `https://buttondown.com/api/emails/embed-subscribe/${BUTTONDOWN_USERNAME}`;
   const subscribeContent = `<article>
@@ -373,7 +395,7 @@ function build() {
     base: subscribeBase,
     content: subscribeContent,
   });
-  fs.writeFileSync(path.join(DIST_DIR, 'subscribe', 'index.html'), subscribePage);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'subscribe', 'index.html'), subscribePage);
 
   // Build Model Pricing reference page from content/model-pricing.md.
   //
@@ -390,7 +412,7 @@ function build() {
     const { meta: pricingMeta, body: pricingBody } = parseFrontmatter(
       fs.readFileSync(PRICING_PATH, 'utf-8')
     );
-    ensureDir(path.join(DIST_DIR, 'model-pricing'));
+    ensureDir(path.join(OUTPUT_DIR, 'model-pricing'));
     const pricingPage = render(template, {
       title: pricingMeta.title || 'Model Pricing & Performance',
       subtitle: pricingMeta.subtitle || 'Verified reference',
@@ -411,7 +433,7 @@ function build() {
         ) +
         '</article>',
     });
-    fs.writeFileSync(path.join(DIST_DIR, 'model-pricing', 'index.html'), pricingPage);
+    fs.writeFileSync(path.join(OUTPUT_DIR, 'model-pricing', 'index.html'), pricingPage);
     console.log('Built Model Pricing reference page');
   } else {
     console.log('No content/model-pricing.md — skipping Model Pricing page');
@@ -420,7 +442,7 @@ function build() {
   // Build Seller's Edge library page — every edition's teach, compiled
   // newest-first, so the section compounds into a field guide instead of
   // scrolling away with each week's edition.
-  ensureDir(path.join(DIST_DIR, 'sellers-edge'));
+  ensureDir(path.join(OUTPUT_DIR, 'sellers-edge'));
   const teaches = briefings
     .map(b => {
       const m = b.body.match(/^## (Seller(?:'|’)s Edge[^\n]*)\n([\s\S]*?)(?=^## |(?![\s\S]))/m);
@@ -428,7 +450,7 @@ function build() {
       return { briefing: b, heading: m[1].trim(), md: m[2].trim() };
     })
     .filter(Boolean);
-  const editionBase = BASE_PATH ? `${BASE_PATH}/briefings` : '../briefings';
+  const editionBase = ROUTE_PREFIX ? `${ROUTE_PREFIX}/briefings` : '../briefings';
   const teachSections = teaches.map(t => {
     const ed = t.briefing.edition ? `Edition #${t.briefing.edition}` : t.briefing.slug;
     return `<section class="our-play-section">
@@ -451,7 +473,7 @@ function build() {
     base: getBase(1), // dist/sellers-edge/ → 1 level deep
     content: sellersEdgeContent,
   });
-  fs.writeFileSync(path.join(DIST_DIR, 'sellers-edge', 'index.html'), sellersEdgePage);
+  fs.writeFileSync(path.join(OUTPUT_DIR, 'sellers-edge', 'index.html'), sellersEdgePage);
   console.log(`Built Seller's Edge page (${teaches.length} teach(es))`);
 
   console.log(`Built ${briefings.length} briefing(s):`);
@@ -459,7 +481,7 @@ function build() {
     console.log(`  - ${b.slug}: ${b.title || '(untitled)'}`);
   }
   console.log(`Built subscribe page`);
-  console.log(`Output: ${DIST_DIR}`);
+  console.log(`Output: ${OUTPUT_DIR}`);
 }
 
 // Filenames referenced as ./images/<file> in a briefing's markdown.
@@ -496,4 +518,4 @@ function copyDir(src, dest) {
 
 if (require.main === module) build();
 
-module.exports = { referencedImages, resolveSiteUrl, resolveAnalyticsEnabled };
+module.exports = { referencedImages, resolveSiteUrl, resolveAnalyticsEnabled, resolveEditionPrefix };

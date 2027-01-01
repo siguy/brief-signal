@@ -10,7 +10,10 @@ const CONTENT_DIR = path.join(__dirname, '..', 'content', 'briefings');
 const AUDIO_DIR = path.join(__dirname, '..', 'content', 'audio');
 function resolveSiteUrl(env = process.env) {
   const explicit = (env.SITE_URL || '').trim().replace(/\/+$/, '');
-  return explicit || 'https://briefsignal.ai';
+  const hasPrefix = Object.prototype.hasOwnProperty.call(env, 'EDITION_PREFIX');
+  const rawPrefix = hasPrefix ? String(env.EDITION_PREFIX || '').trim().replace(/^\/+|\/+$/g, '') : '';
+  const prefix = hasPrefix ? (rawPrefix ? `/${rawPrefix}` : '') : (explicit ? '' : '/gcp');
+  return `${explicit || 'https://briefsignal.ai'}${prefix}`;
 }
 
 const SITE_URL = resolveSiteUrl(process.env);

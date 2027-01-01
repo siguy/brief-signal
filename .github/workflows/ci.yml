@@ -47,7 +47,7 @@ jobs:
       - name: Verify build (Vercel production)
         run: |
           node build.test.js
-          node -e "const fs=require('fs'); const html=fs.readFileSync('dist/index.html','utf8'); if (html.includes('siguy.github.io')) throw new Error('Leaked siguy.github.io in Vercel prod index.html'); if (!html.includes('https://briefsignal.ai/briefings/')) throw new Error('Missing briefsignal.ai canonical in Vercel prod index.html');"
+          node -e "const fs=require('fs'); const html=fs.readFileSync('dist/gcp/index.html','utf8'); if (html.includes('siguy.github.io')) throw new Error('Leaked siguy.github.io in Vercel prod index.html'); if (!html.includes('https://briefsignal.ai/gcp/briefings/')) throw new Error('Missing /gcp/ canonical in Vercel prod index.html'); if (!fs.existsSync('dist/share-image.jpg')) throw new Error('Missing root share-image.jpg');"
         env:
           VERCEL_ENV: production
           BASE_PATH: ""
