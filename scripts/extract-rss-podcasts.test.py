@@ -243,6 +243,109 @@ class WarmCacheRerun(unittest.TestCase):
         self.assertIn('"Episode 1"', kb)  # title backfilled from RSS metadata
 
 
+class FeedUrlAndAtomDates(unittest.TestCase):
+    """PR 2D-2: rssUrlEnv must override rssUrl, Atom updated_parsed must work,
+    and config/podcasts.json must stay valid and token-free."""
+
+    def setUp(self):
+        self.had_parse = hasattr(rss.feedparser, "parse")
+        self.orig_parse = getattr(rss.feedparser, "parse", None)
+        self.orig_get_entry_body = rss.get_entry_body
+        self.seen_urls = []
+        self.now_tuple = (2027, 1, 1, 12, 0, 0, 4, 1, 0)
+
+        def fake_parse(url):
+            self.seen_urls.append(url)
+            entry = {
+                "title": "Atom-only Entry",
+                "link": "https://example.com/atom-1",
+                "updated_parsed": self.now_tuple,
+                "content": [{"value": "<p>" + ("word " * 800) + "</p>"}],
+            }
+            return types.SimpleNamespace(bozo=False, entries=[entry], bozo_exception=None)
+
+        rss.feedparser.parse = fake_parse
+        rss.get_entry_body = lambda entry: "word " * 800
+
+    def tearDown(self):
+        if self.had_parse:
+            rss.feedparser.parse = self.orig_parse
+        elif hasattr(rss.feedparser, "parse"):
+            delattr(rss.feedparser, "parse")
+        rss.get_entry_body = self.orig_get_entry_body
+        for k in ("PRAGMATIC_ENGINEER_FEED",):
+            os.environ.pop(k, None)
+
+    def test_rss_url_env_overrides_rss_url_when_set(self):
+        os.environ["PRAGMATIC_ENGINEER_FEED"] = "https://subscriber.example.com/private-feed"
+        eps = rss.fetch_recent_episodes({
+            "name": "The Pragmatic Engineer (Gergely Orosz)",
+            "source": "rss",
+            "rssUrl": "https://public.example.com/feed",
+            "rssUrlEnv": "PRAGMATIC_ENGINEER_FEED",
+            "textFeed": True,
+        })
+        self.assertEqual(self.seen_urls, ["https://subscriber.example.com/private-feed"])
+        self.assertEqual(len(eps), 1)
+
+    def test_falls_back_to_rss_url_when_env_unset_or_empty(self):
+        os.environ["PRAGMATIC_ENGINEER_FEED"] = ""
+        eps = rss.fetch_recent_episodes({
+            "name": "The Pragmatic Engineer (Gergely Orosz)",
+            "source": "rss",
+            "rssUrl": "https://public.example.com/feed",
+            "rssUrlEnv": "PRAGMATIC_ENGINEER_FEED",
+            "textFeed": True,
+        })
+        self.assertEqual(self.seen_urls, ["https://public.example.com/feed"])
+        self.assertEqual(len(eps), 1)
+
+    def test_atom_entry_with_updated_parsed_only_is_accepted(self):
+        eps = rss.fetch_recent_episodes({
+            "name": "Atom Feed",
+            "source": "rss",
+            "rssUrl": "https://atom.example.com/feed",
+            "textFeed": True,
+        })
+        self.assertEqual(len(eps), 1)
+        self.assertEqual(eps[0]["date"], "2027-01-01")
+        self.assertEqual(eps[0]["episode_url"], "https://example.com/atom-1")
+
+    def test_podcasts_config_has_expected_rss_sources_and_no_tokens(self):
+        cfg_path = Path(__file__).resolve().parent.parent / "config" / "podcasts.json"
+        raw = cfg_path.read_text(encoding="utf-8")
+        self.assertNotIn("access_token=", raw)
+        self.assertNotIn("token=", raw.lower())
+        data = json.loads(raw)
+        by_name = {p["name"]: p for p in data}
+
+        interconnects = by_name["Interconnects (Nathan Lambert)"]
+        self.assertEqual(interconnects["source"], "rss")
+        self.assertEqual(interconnects["rssUrl"], "https://www.interconnects.ai/feed")
+        self.assertTrue(interconnects["textFeed"])
+        self.assertTrue(interconnects["enabled"])
+
+        ken = by_name["Ken Huang (Agentic AI Security)"]
+        self.assertEqual(ken["source"], "rss")
+        self.assertEqual(ken["rssUrl"], "https://kenhuangus.substack.com/feed")
+        self.assertTrue(ken["textFeed"])
+        self.assertTrue(ken["enabled"])
+
+        pragmatic = by_name["The Pragmatic Engineer (Gergely Orosz)"]
+        self.assertEqual(pragmatic["source"], "rss")
+        self.assertEqual(pragmatic["rssUrl"], "https://newsletter.pragmaticengineer.com/feed")
+        self.assertEqual(pragmatic["rssUrlEnv"], "PRAGMATIC_ENGINEER_FEED")
+        self.assertTrue(pragmatic["textFeed"])
+        self.assertTrue(pragmatic["enabled"])
+
+        the_info = by_name["The Information AM"]
+        self.assertEqual(the_info["source"], "rss")
+        self.assertEqual(the_info["rssUrlEnv"], "THE_INFORMATION_FEED")
+        self.assertTrue(the_info["textFeed"])
+        self.assertFalse(the_info["enabled"])
+        self.assertNotIn("rssUrl", the_info)
+
+
 if __name__ == "__main__":
     result = unittest.main(exit=False, verbosity=1).result
     sys.exit(0 if result.wasSuccessful() else 1)

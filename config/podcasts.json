@@ -230,11 +230,12 @@
   },
   {
     "name": "Interconnects (Nathan Lambert)",
-    "source": "youtube",
-    "channelHandle": "@natolambert",
+    "source": "rss",
+    "rssUrl": "https://www.interconnects.ai/feed",
+    "textFeed": true,
     "category": "AI/Open Source",
-    "enabled": false,
-    "note": "low-signal: not cited in 12 weeks (2026-08-10–2026-10-26). Open-model ecosystem content not surfacing in briefings. Also possible channel is inactive — yt-dlp verification blocked in session, unconfirmed."
+    "enabled": true,
+    "note": "Switched from disabled YouTube @natolambert to full-text RSS (2027-01-01 live check: HTTP 200, 20 entries, 5k-15k chars/post; interconnects.substack.com/feed 404s)."
   },
   {
     "name": "The OpenAI Podcast",
@@ -315,5 +316,33 @@
     "category": "VC/AI Research",
     "enabled": true,
     "note": "Added 2026-11-01 (verified: latest 2026-10-29, ~31 min). AI-pure-play fund (Cohere, Waabi); a different VC lens from a16z/Sequoia."
+  },
+  {
+    "name": "Ken Huang (Agentic AI Security)",
+    "source": "rss",
+    "rssUrl": "https://kenhuangus.substack.com/feed",
+    "textFeed": true,
+    "category": "AI/Security",
+    "enabled": true,
+    "note": "Added 2027-01-01 (live check: HTTP 200, 20 entries; long-form essays up to 78k chars pass MIN_TEXT_CHARS=3000 while ~1.4k-char daily signals auto-skip)."
+  },
+  {
+    "name": "The Pragmatic Engineer (Gergely Orosz)",
+    "source": "rss",
+    "rssUrl": "https://newsletter.pragmaticengineer.com/feed",
+    "rssUrlEnv": "PRAGMATIC_ENGINEER_FEED",
+    "textFeed": true,
+    "category": "Engineering/Infra",
+    "enabled": true,
+    "note": "Added 2027-01-01 (live check: HTTP 200, 20 entries, 11k-33k chars on public/full posts; short stubs skip via MIN_TEXT_CHARS=3000). Set PRAGMATIC_ENGINEER_FEED in .env to override with subscriber RSS."
+  },
+  {
+    "name": "The Information AM",
+    "source": "rss",
+    "rssUrlEnv": "THE_INFORMATION_FEED",
+    "textFeed": true,
+    "category": "Tech/Market",
+    "enabled": false,
+    "note": "Added 2027-01-01 (disabled). Paid newsletter — no full-text public RSS. Set THE_INFORMATION_FEED in .env (subscriber RSS or email-to-Atom URL) and flip enabled to true."
   }
 ]
