@@ -19,7 +19,7 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
   plus any new thread. A quiet theme drops to a Quick Hit or sits out; it hasn't died.
 
 **Status legend:** 🟢 active · 🟡 active but quiet · ⚪ dormant
-**Last updated:** Edition #22 (2026-07-20)
+**Last updated:** Edition #45 (2026-12-28)
 
 ---
 
@@ -33,9 +33,9 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 ## Sovereignty / Who Owns the Model & the Alpha
 - **Status:** 🟢 hot
 - **Led editions:** #18, #19, #21, #22 · **First seen:** #18 · **Last led:** #22
-- **Where it stands:** Enterprises fighting to own their model + data layer ("alpha leakage"); Anthropic
-  repositioning as "ecosystem, not walled garden" vs. Microsoft's "trust us" Frontier Tuning; the Karp
-  "alpha transfer" thread. Tightly coupled with Open Weights (see note).
+- **Where it stands:** Closed labs are pulling up the ladder by restricting pre-training research
+  (Anthropic) and gating top models behind invite-only partner programs (OpenAI Voyager), accelerating
+  enterprise flight toward sovereign open-weight ownership. Advanced in #45.
 
 ## Open Weights Closing / Leapfrogging the Frontier
 - **Status:** 🟢 hot, accelerating
@@ -46,15 +46,17 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 
 ## Token / AI-Spend Economics (cost & value migration)
 - **Status:** 🟢 active
-- **Led editions:** #5, #15, #17, #20 · **First seen:** #5 · **Last led:** #20
-- **Where it stands:** Enterprises slashing AI spend; open-weight pricing converging up (Kimi ~$5.40/1M
-  tokens); "wasted tokens = the new headcount bloat"; value migrating from the model layer to infra/data.
+- **Led editions:** #5, #15, #17, #20, #45 · **First seen:** #5 · **Last led:** #45
+- **Where it stands:** The "$50M annual inference rule" defines the tipping point where scale startups break
+  API lock-in; production workloads flip to an 80/20 architecture (80% post-trained open weights, 20%
+  frontier validation) to rescue gross margins. Led edition #45.
 
 ## Agent Infrastructure Maturing (harnesses, stateful agents, reliability)
-- **Status:** 🟡 active but quiet
+- **Status:** 🟢 active
 - **Led editions:** #1, #2, #4, #8, #14 · **First seen:** #1 · **Last led:** #14
-- **Where it stands:** The memory / long-context problem; durable agents; agent sandboxes; MCP interop.
-  Hasn't *led* since #14 but recurs as supporting signal.
+- **Where it stands:** Agent execution shifts from local developer laptops to distributed cloud sandboxes
+  (GKE running 1M gVisor sandboxes in under 28s with open-source env-rl) as high-throughput swarms break
+  traditional Git and CI infrastructure. Advanced in #45.
 
 ## SaaS → Agent-Native Flip (build-vs-buy)
 - **Status:** 🟢 active
@@ -72,6 +74,25 @@ merits; a strong new thread with staying power earns its way into a *new* theme.
 - **Status:** 🟡 active
 - **Led editions:** #8, #9, #16 · **First seen:** #8 · **Last led:** #16
 - **Where it stands:** Anthropic ~$3T and a fall IPO; OpenAI IPO watch; bubble / capex-vs-ROI debates.
+
+---
+
+---
+
+<!-- AUTO-LEDGER-START -->
+## Recent Editions Ledger (auto-generated)
+
+- #45 (2026-12-28): The $50M Inference Cliff, the Frontier Ladder Pull, and 1M Sandboxes on GKE — `scale-startups-post-training-split`, `frontier-ladder-pull-gated-models`, `gke-million-agent-sandboxes-env-rl`
+- #44 (2026-12-21): Devin Routes to Neon, the Desktop Margin Trap, and the Warehouse Hangover — `cognition-devin-gemini-neon-routing`, `gemini-helium-opus-price-collapse`, `skydive-desktop-agent-unit-economics`, `stranded-chips-datacenter-power-bottleneck`, `datacenter-contract-walk-away-clauses`
+- #43 (2026-12-14): Astra's Trust Gap, Uber's Agent Blueprint, and the Neocloud Credit Squeeze — `gpt-6-3-astra-eval-driven-routing`, `uber-vibe-enterprise-agent-runtimes`, `neocloud-debt-squeeze-datacenter-financing`
+- #42 (2026-12-07): Chrome Dates the Crypto Scare, AWS Competes on Trust, and Founders Pull AI In-House — `ai-cryptography-weakness-post-quantum-migration`, `aws-reinvent-ergo-trainium-ai-factories`, `river-ai-compute-ownership-open-weights`
+- #41 (2026-11-30): Google Flips OpenRouter Spend, the Neocloud Margin Trap, and the $1B Headless Agent Wave — `openrouter-google-spend-arena-sweep`, `neocloud-margin-penalty-custom-silicon`, `cognition-citi-headless-agents-arr`
+- #40 (2026-11-23): Gemini 4 Neon Takes #1, Anthropic's S-1 Reckoning, and the Inference Supply Chain Breaks — `gemini-4-neon-bug-fixing-opus-cost-halved`, `anthropic-s1-ipo-900b-compute-commitments`, `fireworks-api-key-leak-autonomous-exploits`
+- #39 (2026-11-16): Jensen Huang's Exit, the Neocloud Credit Freeze, and the Death of Model Monogamy — `jensen-huang-exit-megaspeed-blackwell-forensics`, `mercor-daily-eval-swap-multi-model-routing`, `sierra-poppy-protocol-agent-front-door`
+- #38 (2026-11-09): The Idle-VM Margin Trap, Machine-Speed Zero-Days, and the Local Revolt Against Data Centers — `antigravity-cloud-remote-agents-vm-economics`, `openai-gpt-6-cyber-linux-zero-days-supply-chain`, `midterm-permitting-revolt-neocloud-debt-freeze`
+- #37 (2026-11-02): Gemini 4 Carbon Claims #1, Anthropic's $430B Compute Trap, and the 10-Person Software Factory — `gemini-4-carbon-artificial-analysis-agent-arena`, `anthropic-s1-compute-commitments-distributor-share`, `spawn-replit-agent-habitat-software-factory`
+- #36 (2026-10-26): All Three Frontier Labs on One Bill, Black October Makes Security the Gas Pedal, and Commit Like a Lab — `openai-models-google-cloud-three-labs-one-bill`, `black-october-php2shell-wiz-railway-agent-attack-surface`, `commit-like-a-lab-capacity-contract-terms`
+<!-- AUTO-LEDGER-END -->
 
 ---
 

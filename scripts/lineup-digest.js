@@ -164,7 +164,7 @@ function render({ lineup, themes, themesPath }) {
     out.push("</details>");
     out.push("");
     out.push(
-      `On approval, copy \`${themesPath}\` over \`content/themes.md\` — it is never auto-updated.`
+      `The \`Last updated\` line and Recent Editions Ledger auto-update from frontmatter; to promote curated theme-narrative edits, run \`node scripts/update-themes.js --promote ${themesPath}\`.`
     );
   }
 
