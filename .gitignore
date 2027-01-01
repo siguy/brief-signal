@@ -30,3 +30,9 @@ content/gcp-playbook.md
 # playbook. Stage 4a reads it to score lineup candidates; the committed
 # content/seller-priorities.example.md shows the shape.
 content/seller-priorities.md
+
+# Local scratch, audio experiments, review HTML, and unpublished brainstorms/plans.
+# Existing tracked files in docs/brainstorms/ and docs/plans/ remain tracked.
+research/
+docs/brainstorms/
+docs/plans/
