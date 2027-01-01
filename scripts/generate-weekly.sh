@@ -7,9 +7,10 @@ set -euo pipefail
 # Stage 4 (briefing generation) failure is fatal (no PR created).
 #
 # After merging the briefing PR, run audio separately:
-#   npm run audio:pr    → generates audio script + opens PR for review
-#   npm run audio:generate → generates MP3 from reviewed script
-# Subscriber email is sent when the audio PR is merged (triggers on new .mp3).
+#   npm run audio:pr       → generates audio script + opens PR for review
+#   npm run audio:generate → generates MP3 on audio/<date> before merge
+# Subscriber email is sent ONLY via the explicit Send Subscriber Email workflow
+# (.github/workflows/send-email.yml) after the audio MP3 is live.
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -658,7 +659,7 @@ A copy of the unedited first draft is committed at \`${DRAFT_FILE}\`. After you 
 
 ### After merging
 Run \`npm run audio:pr\` to generate the audio script and open a PR.
-Subscriber email is sent when the audio PR is merged.${THEME_SECTION}${BRAID_SECTION}${CRITIQUE_SECTION}${SIGNAL_SECTION}
+Subscriber email is NOT auto-sent on merge — trigger the \`Send Subscriber Email\` workflow (\`.github/workflows/send-email.yml\`) explicitly after the audio MP3 is live.${THEME_SECTION}${BRAID_SECTION}${CRITIQUE_SECTION}${SIGNAL_SECTION}
 PREOF
 )"
 fi

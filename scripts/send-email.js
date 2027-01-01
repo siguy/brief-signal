@@ -2,11 +2,18 @@ const fs = require('fs');
 const path = require('path');
 
 // Reads the latest briefing and sends a subscriber email via Buttondown API.
-// Skips if an email for this edition was already sent (idempotency).
+// Verifies the local MP3 exists, the live briefing + MP3 URLs return HTTP 200,
+// and no email for this edition was already sent (paginated idempotency check).
 // Requires: BUTTONDOWN_API_KEY env var.
 
 const CONTENT_DIR = path.join(__dirname, '..', 'content', 'briefings');
+const AUDIO_DIR = path.join(__dirname, '..', 'content', 'audio');
 const SITE_URL = 'https://siguy.github.io/brief-signal';
+const BUTTONDOWN_API_ORIGIN = 'https://api.buttondown.com';
+const BUTTONDOWN_API_BASE = `${BUTTONDOWN_API_ORIGIN}/v1/`;
+const MAX_PAGES = 20;
+const EARLY_STOP_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const LIVE_CHECK_TIMEOUT_MS = 10000;
 
 function parseFrontmatter(raw) {
   const match = raw.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
@@ -25,13 +32,13 @@ function parseFrontmatter(raw) {
   return meta;
 }
 
-function getLatestBriefing() {
-  const files = fs.readdirSync(CONTENT_DIR)
-    .filter(f => f.endsWith('.md'))
+function getLatestBriefing(contentDir = CONTENT_DIR) {
+  const files = fs.readdirSync(contentDir)
+    .filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
     .sort()
     .reverse();
   if (files.length === 0) throw new Error('No briefings found');
-  const raw = fs.readFileSync(path.join(CONTENT_DIR, files[0]), 'utf-8');
+  const raw = fs.readFileSync(path.join(contentDir, files[0]), 'utf-8');
   const meta = parseFrontmatter(raw);
   const slug = files[0].replace('.md', '');
 
@@ -40,6 +47,53 @@ function getLatestBriefing() {
   const tldr = tldrMatch ? tldrMatch[1].trim() : '';
 
   return { ...meta, slug, tldr };
+}
+
+function assertAudioExists(slug, audioDir = AUDIO_DIR) {
+  const mp3Path = path.join(audioDir, `${slug}.mp3`);
+  if (!fs.existsSync(mp3Path)) {
+    throw new Error(`Audio MP3 missing: ${mp3Path} — refusing to send email.`);
+  }
+  const stat = fs.statSync(mp3Path);
+  if (!stat.isFile() || stat.size === 0) {
+    throw new Error(`Audio MP3 is empty (0 bytes) or not a file: ${mp3Path} — refusing to send email.`);
+  }
+  return mp3Path;
+}
+
+async function checkUrlLive(url, fetchImpl) {
+  let lastErr;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      let res = await fetchImpl(url, {
+        method: 'HEAD',
+        signal: AbortSignal.timeout(LIVE_CHECK_TIMEOUT_MS),
+      });
+      if (res.status === 405) {
+        res = await fetchImpl(url, {
+          method: 'GET',
+          signal: AbortSignal.timeout(LIVE_CHECK_TIMEOUT_MS),
+        });
+      }
+      if (res.ok) return;
+      lastErr = new Error(`Live check failed for ${url}: HTTP ${res.status}`);
+      if (res.status >= 400 && res.status < 500) {
+        throw lastErr;
+      }
+    } catch (err) {
+      lastErr = err;
+      if (err.message && /HTTP 4\d\d/.test(err.message)) {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function assertLivePublished(slug, { siteUrl = SITE_URL, fetchImpl = fetch } = {}) {
+  const base = siteUrl.replace(/\/$/, '');
+  await checkUrlLive(`${base}/briefings/${slug}/`, fetchImpl);
+  await checkUrlLive(`${base}/audio/${slug}.mp3`, fetchImpl);
 }
 
 function escapeHtml(text) {
@@ -106,8 +160,18 @@ function buildSubject(briefing) {
   return parts.filter(Boolean).join(' | ');
 }
 
-async function buttondown(method, endpoint, body) {
-  const apiKey = process.env.BUTTONDOWN_API_KEY;
+function resolveNextEndpoint(nextUrl) {
+  const parsed = new URL(nextUrl, BUTTONDOWN_API_BASE);
+  if (parsed.origin !== BUTTONDOWN_API_ORIGIN) {
+    throw new Error(`Unexpected Buttondown pagination origin: ${parsed.origin}`);
+  }
+  if (!/^\/v1\/emails\/?$/.test(parsed.pathname)) {
+    throw new Error(`Unexpected Buttondown pagination path: ${parsed.pathname}`);
+  }
+  return `emails${parsed.search}`;
+}
+
+async function buttondown(method, endpoint, body, { apiKey = process.env.BUTTONDOWN_API_KEY, fetchImpl = fetch } = {}) {
   if (!apiKey) throw new Error('BUTTONDOWN_API_KEY env var not set');
 
   const opts = {
@@ -119,7 +183,7 @@ async function buttondown(method, endpoint, body) {
   };
   if (body) opts.body = JSON.stringify(body);
 
-  const res = await fetch(`https://api.buttondown.com/v1/${endpoint}`, opts);
+  const res = await fetchImpl(`${BUTTONDOWN_API_BASE}${endpoint}`, opts);
   const data = await res.json();
   if (!res.ok) {
     throw new Error(`Buttondown API ${res.status}: ${JSON.stringify(data)}`);
@@ -127,23 +191,58 @@ async function buttondown(method, endpoint, body) {
   return data;
 }
 
-async function alreadySent(briefing) {
-  // Check recent emails to see if we already sent one for this edition.
+async function alreadySent(briefing, { apiKey, fetchImpl = fetch, maxPages = MAX_PAGES } = {}) {
+  // Check recent emails (newest first) to see if we already sent one for this edition.
   // The subject's edition segment ("| Edition #34 |") is the key; bracketed [TEST] drafts don't count.
   const marker = briefing.edition ? `| Edition #${briefing.edition} |` : briefing.title.slice(0, 40);
-  const data = await buttondown('GET', 'emails?page=1');
-  const emails = data.results || [];
-  return emails.some(e => e.subject && !e.subject.startsWith('[TEST]') && e.subject.includes(marker));
+  const briefingMs = briefing.date ? Date.parse(`${briefing.date}T12:00:00Z`) : NaN;
+  const cutoffMs = Number.isFinite(briefingMs) ? briefingMs - EARLY_STOP_WINDOW_MS : null;
+
+  let endpoint = 'emails?ordering=-creation_date&page=1';
+  const seen = new Set();
+
+  for (let page = 1; page <= maxPages; page++) {
+    if (seen.has(endpoint)) {
+      throw new Error(`Buttondown pagination cycle detected (repeated ${endpoint}) — aborting send.`);
+    }
+    seen.add(endpoint);
+
+    const data = await buttondown('GET', endpoint, undefined, { apiKey, fetchImpl });
+    const emails = data.results || [];
+    if (emails.some(e => typeof e?.subject === 'string' && !e.subject.startsWith('[TEST]') && e.subject.includes(marker))) {
+      return true;
+    }
+    if (!data.next) {
+      return false;
+    }
+
+    if (cutoffMs !== null && emails.length > 0 && emails.every(e => Number.isFinite(Date.parse(e?.creation_date)))) {
+      const oldestMs = Math.min(...emails.map(e => Date.parse(e.creation_date)));
+      if (oldestMs < cutoffMs) {
+        return false;
+      }
+    }
+
+    if (page === maxPages) {
+      throw new Error(`Buttondown idempotency check exceeded ${maxPages} pages — aborting send to prevent duplicate email.`);
+    }
+    endpoint = resolveNextEndpoint(data.next);
+  }
+  return false;
 }
 
-async function main() {
-  const briefing = getLatestBriefing();
-  const briefingUrl = `${SITE_URL}/briefings/${briefing.slug}/`;
+async function main({ contentDir = CONTENT_DIR, audioDir = AUDIO_DIR, siteUrl = SITE_URL, apiKey, fetchImpl = fetch } = {}) {
+  const briefing = getLatestBriefing(contentDir);
+  const briefingUrl = `${siteUrl.replace(/\/$/, '')}/briefings/${briefing.slug}/`;
 
   console.log(`Latest briefing: ${briefing.title} (${briefing.slug})`);
 
+  // Require the MP3 on disk and live on the site before calling Buttondown
+  assertAudioExists(briefing.slug, audioDir);
+  await assertLivePublished(briefing.slug, { siteUrl, fetchImpl });
+
   // Idempotency: skip if already sent
-  if (await alreadySent(briefing)) {
+  if (await alreadySent(briefing, { apiKey, fetchImpl })) {
     console.log(`Email for "${briefing.title}" already sent — skipping.`);
     return;
   }
@@ -155,11 +254,16 @@ async function main() {
   const body = renderEmailBody({ title: briefing.title, subtitle, tldr, briefingUrl });
 
   try {
-    const email = await buttondown('POST', 'emails', {
-      subject,
-      body,
-      status: 'about_to_send',
-    });
+    const email = await buttondown(
+      'POST',
+      'emails',
+      {
+        subject,
+        body,
+        status: 'about_to_send',
+      },
+      { apiKey, fetchImpl }
+    );
     console.log(`Email sent: "${subject}" (id: ${email.id})`);
   } catch (err) {
     if (err.message && err.message.includes('email_duplicate')) {
@@ -177,4 +281,15 @@ if (require.main === module) {
   });
 }
 
-module.exports = { renderEmailBody, renderTldrRows, buildSubject };
+module.exports = {
+  renderEmailBody,
+  renderTldrRows,
+  buildSubject,
+  getLatestBriefing,
+  assertAudioExists,
+  assertLivePublished,
+  resolveNextEndpoint,
+  alreadySent,
+  main,
+  MAX_PAGES,
+};

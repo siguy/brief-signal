@@ -3,8 +3,8 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
-  # Manual re-deploy (Actions tab → Run workflow). Never emails subscribers:
-  # the notify job below runs only on push.
+  # Manual re-deploy (Actions tab → Run workflow). Deploy-only — subscriber
+  # emails are sent exclusively via .github/workflows/send-email.yml.
   workflow_dispatch:
 
 permissions:
@@ -26,12 +26,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    outputs:
-      new_audio: ${{ steps.check-audio.outputs.new_audio }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
 
       - uses: actions/setup-node@v4
         with:
@@ -54,13 +50,6 @@ jobs:
         with:
           path: dist
 
-      - name: Check for new audio
-        id: check-audio
-        run: |
-          if git diff HEAD~1 --name-status --diff-filter=A | grep -q '^A.*content/audio/.*\.mp3$'; then
-            echo "new_audio=true" >> "$GITHUB_OUTPUT"
-          fi
-
   deploy:
     needs: build
     runs-on: ubuntu-latest
@@ -70,22 +59,3 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
-
-  # Runs only after a successful deploy, so subscribers are never emailed
-  # about audio that isn't live yet; push-only, so a manual re-deploy of an
-  # audio commit can't send the email twice.
-  notify:
-    needs: [build, deploy]
-    if: github.event_name == 'push' && needs.build.outputs.new_audio == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Notify subscribers via Buttondown
-        run: node scripts/send-email.js
-        env:
-          BUTTONDOWN_API_KEY: ${{ secrets.BUTTONDOWN_API_KEY }}

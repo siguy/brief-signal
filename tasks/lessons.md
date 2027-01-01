@@ -191,8 +191,9 @@ Concrete rules:
   lives only on the `audio/<date>` branch (audio:pr returns you to main after creating
   it). To generate the MP3: checkout `audio/<date>`, `source .env`, run
   `npm run audio:generate`, then commit + push the `.mp3` onto that same branch so it
-  joins the existing audio PR. Merging that PR ships script + MP3 and the new `.mp3`
-  triggers the subscriber email.
+  joins the existing audio PR. Merging that PR ships script + MP3 to GitHub Pages
+  (deploy-only); send the subscriber email explicitly via the `Send Subscriber Email`
+  workflow (`.github/workflows/send-email.yml`) once live.
 
 - **"GEAP" is retired — use "Agent Platform" everywhere (2026-07-20).** Root cause of the
   recurring "Jeep" bug: `scripts/audio-script-prompt.md` *explicitly instructed* the model to
@@ -221,16 +222,14 @@ Concrete rules:
   (3) Durable fix worth doing: make Stage 1 fail loudly when a raw file has fresh entries but no
   same-week KB markdown exists. See [[feedback_bookmark_dedup_masks_failed_kb_build]].
 
-- **The GitHub Pages deploy flakes intermittently — re-running is safe and won't double-email.**
+- **The GitHub Pages deploy flakes intermittently — re-running is safe and has zero email side effects.**
   Seen twice on 2026-07-06: the "Deploy to GitHub Pages" workflow built a valid artifact but the
   deploy step failed with `syncing_files → ##[error]Deployment failed, try again later.` (a
-  GitHub-side transient, not a build break). Fix: `gh run rerun <id>` and re-watch. **Safe because
-  the "Notify subscribers via Buttondown" step is idempotent** — `scripts/send-email.js` calls
-  `alreadySent(title)` and skips if an email for that edition already exists in Buttondown, so a
-  re-run does NOT send a second subscriber email. (Confirmed: the failed run sent email id
-  `db717f9f`; the rerun's notify step found it and skipped.) Note the notify step is NOT gated on
-  deploy success, so the email can go out even if the Pages deploy step later fails — a failed
-  deploy still means subscribers were emailed; just re-run the deploy to get the site live.
+  GitHub-side transient, not a build break). Fix: `gh run rerun <id>` and re-watch. Since Track 1,
+  `deploy.yml` is **deploy-only** and no longer runs `send-email.js`. Subscriber email is sent
+  exclusively via `.github/workflows/send-email.yml` (`workflow_dispatch`, `main` only), which
+  requires the local MP3 + live briefing/MP3 HTTP 200 and performs a paginated Buttondown
+  idempotency check before sending.
 
 - **Merged fixes to extraction scripts don't take effect until the cron machine's local
   `main` is fast-forwarded.** Stages 1–3 (bookmarks/playlist/podcasts) run from whatever is
@@ -240,8 +239,10 @@ Concrete rules:
   old UTC-dated `extract-podcasts.js` and the podcast KBs diverged again (07-05 RSS vs 07-06
   YouTube), needing a manual merge. Fixed for next run by fast-forwarding local main. **Rule:**
   before relying on a merged pipeline fix, confirm the pipeline machine's `main` is in sync
-  with origin (`git rev-list --left-right --count main...origin/main` → `0  0`). Consider
-  moving the `git pull` to the very top of `generate-weekly.sh`, before Stages 1–3.
+  with origin (`git rev-list --left-right --count main...origin/main` → `0  0`). Fast-forward
+  `~/brief-signal` `main` immediately after merging any Track 1–2 pipeline PR (`generate-weekly.sh:333`
+  only fetches `origin/main` at Stage 4). Consider moving the `git pull` to the very top of
+  `generate-weekly.sh`, before Stages 1–3.
 
 - **`generate-briefing.js` (gemini-2.5-flash) can emit the whole briefing 2–3× in one
   response — a runaway repetition loop.** Seen 2026-07-20 (Edition #22): the model produced a
@@ -537,4 +538,4 @@ unchecked assertions.
 
 ## 2026-12-21 — Held the edition for review that only happens on the live site
 - **Mistake:** The weekly run left the briefing PR open "for Monday review". But Simon reviews by reading the full edition, which means it has to be live first.
-- **Rule:** After auto-fix passes (lint 0 HARD, critique pass, build OK), merge the briefing PR. Watch the deploy and confirm the `notify` job was skipped (only a new audio MP3 emails subscribers). Then email Simon a reader's critique with the live link. Never create the audio script or send the subscriber email without his go-ahead. Don't merge a PARTIAL edition or one with failing checks.
+- **Rule:** After auto-fix passes (lint 0 HARD, critique pass, build OK), merge the briefing PR. Watch the deploy to success (`deploy.yml` is deploy-only and never emails subscribers). Then email Simon a reader's critique with the live link. Never create the audio script or send the subscriber email without his go-ahead — send via explicit `send-email.yml` `workflow_dispatch` after the audio MP3 is live. Don't merge a PARTIAL edition or one with failing checks.
